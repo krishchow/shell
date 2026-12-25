@@ -11,6 +11,7 @@ source "$DOTFILES/.agent-sync.zsh"
 source "$DOTFILES/.secrets.zsh"
 source "$DOTFILES/.scripts.zsh"
 source "$DOTFILES/.tailscale.zsh"
+source "$DOTFILES/.tailscale-session.zsh"
 source "$DOTFILES/.hooks.zsh"
 
 # direnv goes last so its prompt hook runs after everything above.

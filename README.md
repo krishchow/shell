@@ -41,6 +41,19 @@ make dry-run
 | Restart tailscaled now | `tailscale-restart` |
 | Add a new dependency | See `make help` or `.agents/skills/add-installer/SKILL.md` |
 
+## Tailscale sessions
+
+Run `tailscale status` in a fresh interactive zsh. Use ↑/↓ or j/k to choose
+a saved profile or log in to another tailnet. Enter confirms and runs your
+command. Press q or Esc to cancel. Use `tailscale switch` to reopen the menu,
+or `tailscale switch <id>` to choose directly.
+
+Each shell remembers its choice. Switching affects the whole Mac and can
+interrupt existing connections. If the active profile changes elsewhere,
+the next interactive command asks again. Closing the shell leaves the Mac
+on its current profile. Scripts and commands with redirected stdin or stderr
+skip the picker. Use `command tailscale` to bypass the wrapper explicitly.
+
 ## Ghostty terminal support
 
 `make install` preconfigures the machine running it to recognize `xterm-ghostty`.

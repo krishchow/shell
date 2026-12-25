@@ -43,7 +43,16 @@ typeset -gaU _HOOKED_COMMANDS
       esac
     done
 
-    if (( every )); then
+    if [[ $cmd == tailscale ]] && (( every )); then
+      # Snapshots without the interactive picker still run the normal hooks.
+      eval "function tailscale {
+  if [[ -o interactive && -t 0 && -t 2 ]] && (( \$+functions[_tailscale_session] )); then
+    _tailscale_session ${(q)runner} \"\$@\"
+  else
+    ${(q)runner} tailscale \"\$@\"
+  fi
+}"
+    elif (( every )); then
       eval "function $cmd { ${(q)runner} $cmd \"\$@\" }"
     elif (( $#subs )); then
       eval "function $cmd {
