@@ -8,6 +8,16 @@ ZSHRC="$HOME/.zshrc"
 SOURCE_LINE="source \"$DOTFILES/.zshrc\""
 DRY_RUN="${DRY_RUN:-0}"
 
+# Progress line pinned to the bottom of the terminal while steps run
+# (scripts/lib/progress.sh). Without the file the calls do nothing.
+if [[ -r "$DOTFILES/scripts/lib/progress.sh" ]]; then
+    source "$DOTFILES/scripts/lib/progress.sh"
+else
+    progress_begin() { :; }
+    progress_step() { :; }
+    progress_end() { :; }
+fi
+
 # ────────────────────────────── logging ──────────────────────────────
 
 info()   { echo "→ $*"; }
@@ -95,11 +105,16 @@ run_installers() {
 
     local platform
     platform="$(uname -s)"
-    local count=0
+    local count=0 total=0
+    for installer in "$dir/"$glob; do
+        [[ -f "$installer" ]] && total=$((total + 1))
+    done
+    progress_begin "$total"
     for installer in "$dir/"$glob; do
         [[ -f "$installer" ]] || continue
         unset DESCRIPTION PLATFORMS REQUIRED_COMMANDS check install 2>/dev/null || true
         source "$installer"
+        progress_step "${DESCRIPTION:-$(basename "$installer")}"
         if [[ -n "${PLATFORMS:-}" && " $PLATFORMS " != *" $platform "* ]]; then
             info "Skipping ${DESCRIPTION:-$(basename "$installer")} on $platform"
             continue
@@ -123,6 +138,7 @@ run_installers() {
             warn "Installer $installer has no install() function, skipping"
         fi
     done
+    progress_end
     if (( count > 0 )); then
         ok "Installed $count new component(s)"
     fi
@@ -589,12 +605,14 @@ case "${1:-}" in
         freeze_brewfile
         ;;
     deepfreeze)
-        freeze_brewfile
-        freeze_runtime_versions
-        freeze_git_config
-        freeze_launchd_agents
-        freeze_dock
-        "$DOTFILES/scripts/deepfreeze-shell.sh"
+        progress_begin 6
+        progress_step "Brewfile";             freeze_brewfile
+        progress_step "Runtime versions";     freeze_runtime_versions
+        progress_step "Git config";           freeze_git_config
+        progress_step "Launchd agents";       freeze_launchd_agents
+        progress_step "Dock layout";          freeze_dock
+        progress_step "Shell rc files";       "$DOTFILES/scripts/deepfreeze-shell.sh"
+        progress_end
         ;;
     dock-freeze)
         freeze_dock

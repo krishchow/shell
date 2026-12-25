@@ -35,6 +35,7 @@ make dry-run
 | Alias `main` → `master` everywhere | `alias_main_to_master.sh` |
 | Install repo-sync agent | `make sync-install` |
 | Save the current Dock so `make install` reproduces it | `make dock-freeze` |
+| Show a progress line while a slow command runs | `progress run "label" -- <command>` (`progress demo` to see it) |
 | Change the default `.gitignore` for new repos | edit `git/gitignore.default` |
 | Add a hook before/after a command | drop an executable in `hooks/<command>/<before\|after>[-<subcommand>]/` |
 | Restart tailscaled now | `tailscale-restart` |

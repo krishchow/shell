@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# progress run <label> -- <command> [args...]
+# progress demo
+#
+# Run a command with a progress line pinned to the bottom of the terminal
+# (label and a ticking clock) for as long as it takes. The command's output,
+# its prompts and its exit code are untouched. Usable from any shell, a
+# Makefile or a hook:
+#
+#   progress run "Fetching repos" -- git fetch --all
+#
+# A start line and a result line with the time taken are printed either way,
+# so piped or logged output still says what happened; the pinned line itself
+# only appears on a terminal. See scripts/lib/progress.sh, which bash scripts
+# can source directly to show progress through a list of steps.
+
+set -u
+
+# shellcheck source=lib/progress.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/progress.sh"
+
+usage() {
+    sed -n '2,3p' "${BASH_SOURCE[0]}" | sed 's/^# //' >&2
+    exit 64
+}
+
+took() {
+    printf '%d:%02d' $(( $1 / 60 )) $(( $1 % 60 ))
+}
+
+case "${1:-}" in
+    run)
+        [[ $# -ge 4 && "$3" == "--" ]] || usage
+        label="$2"; shift 3
+        echo "→ $label" >&2
+        started=$SECONDS
+        progress_begin 0
+        progress_step "$label"
+        "$@"
+        status=$?
+        progress_end
+        if (( status == 0 )); then
+            echo "✓ $label ($(took $(( SECONDS - started ))))" >&2
+        else
+            echo "✗ $label failed (exit $status, $(took $(( SECONDS - started ))))" >&2
+        fi
+        exit "$status"
+        ;;
+    demo)
+        steps=("Homebrew" "Brewfile packages" "Runtime versions" "Dock layout" "Done soon")
+        progress_begin "${#steps[@]}"
+        for step in "${steps[@]}"; do
+            progress_step "$step"
+            echo "→ $step"
+            for line in 1 2 3; do sleep 0.7; echo "   output line $line of $step"; done
+        done
+        progress_end
+        echo "✓ demo finished"
+        ;;
+    *) usage ;;
+esac
