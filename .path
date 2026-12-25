@@ -48,3 +48,7 @@ export PATH="$PATH:$DOTFILES/scripts"
 # Ensure Homebrew/Docker CLI is on PATH for non-interactive shells (e.g. `ssh host docker …`).
 # Added to let Anchor's integration tests reach Docker over ssh://localhost. Safe to remove.
 export PATH="/usr/local/bin:$PATH"
+
+# --- deepfreeze: migrated from /Users/krish/.zshrc on 2026-12-25 ---
+export PATH="/opt/homebrew/bin:$PATH"
+export ASC_PRIVATE_KEY_PATH="$HOME/.appstoreconnect/private_keys/AuthKey_PL9FD94X94.p8"

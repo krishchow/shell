@@ -21,4 +21,5 @@ app /System/Applications/System Settings.app
 app /Applications/Ghostty.app
 app /Applications/ChatGPT.app
 app /Applications/Rex.app
+folder sort=2 display=0 view=1 ~/Downloads
 set wvous-br-corner integer 14
