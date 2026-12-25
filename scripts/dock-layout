@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+# dock-layout snapshot          print this Mac's Dock as a layout file
+# dock-layout matches <file>    exit 0 when the Dock already matches the file
+# dock-layout apply <file>      make the Dock match the file (restarts the Dock)
+#
+# A layout file lists the Dock left to right, then its settings:
+#
+#   app /Applications/Ghostty.app
+#   spacer                              (or: small-spacer)
+#   folder sort=1 display=0 view=0 ~/Downloads
+#   set autohide boolean true
+#
+# `folder` is the right-hand side of the Dock: sort is 1 name, 2 date added,
+# 3 date modified, 4 date created, 5 kind; display is 0 stack, 1 folder; view
+# is 0 automatic, 1 fan, 2 grid, 3 list. `set` is a com.apple.dock preference
+# (key, type, value). Lines starting with # and blank lines are ignored, and
+# ~ stands for the home directory, so one file works for any user.
+#
+# apply puts exactly the listed apps and folders in the Dock, in that order. An
+# app or folder that is not on this Mac is left out (it would show as a
+# question mark) and reported; matches ignores it for the same reason. Settings
+# are only ever set, never removed: a preference the file does not mention is
+# left as it is. Before changing anything, apply saves the current Dock as a
+# layout file under ~/.cache/dotfiles so it can be put back.
+#
+# DOCK_DOMAIN points all of this at another preferences domain, for testing
+# without touching the real Dock.
+
+set -euo pipefail
+
+domain="${DOCK_DOMAIN:-com.apple.dock}"
+
+# Preferences worth carrying to another Mac. Anything else in the domain is
+# the Dock's own bookkeeping.
+SETTINGS=(
+    autohide autohide-delay autohide-time-modifier tilesize largesize magnification
+    orientation mineffect minimize-to-application show-recents show-process-indicators
+    static-only launchanim mru-spaces expose-group-apps scroll-to-open showhidden
+    wvous-tl-corner wvous-tl-modifier wvous-tr-corner wvous-tr-modifier
+    wvous-bl-corner wvous-bl-modifier wvous-br-corner wvous-br-modifier
+)
+
+usage() {
+    sed -n '2,4p' "${BASH_SOURCE[0]}" | sed 's/^# //' >&2
+    exit 64
+}
+
+# file:///Applications/App%20Store.app/ (or a plain path) -> ~-relative path
+url_to_path() {
+    local path="$1"
+    if [[ "$path" == file://* ]]; then
+        path="${path#file://}"
+        path="$(printf '%b' "${path//%/\\x}")"
+    fi
+    [[ "$path" == */ && "$path" != / ]] && path="${path%/}"
+    [[ "$path" == "$HOME"/* ]] && path="~${path#"$HOME"}"
+    printf '%s\n' "$path"
+}
+
+expand_home() {
+    local path="$1"
+    # shellcheck disable=SC2088  # a literal ~ from the layout file, expanded by hand
+    [[ "$path" == "~/"* ]] && path="$HOME/${path#"~/"}"
+    printf '%s\n' "$path"
+}
+
+xml_escape() {
+    local s="$1"
+    s="${s//&/&amp;}"; s="${s//</&lt;}"; s="${s//>/&gt;}"
+    printf '%s' "$s"
+}
+
+snapshot() {
+    local plist count i type url key value
+    plist="$(mktemp)"
+    # shellcheck disable=SC2064
+    trap "rm -f '$plist'" RETURN
+    defaults export "$domain" "$plist" 2>/dev/null || return 0
+    field() { plutil -extract "$1" raw -o - "$plist" 2>/dev/null || true; }
+
+    count="$(field persistent-apps)"
+    for (( i = 0; i < ${count:-0}; i++ )); do
+        type="$(field "persistent-apps.$i.tile-type")"
+        case "$type" in
+            spacer-tile) echo "spacer" ;;
+            small-spacer-tile) echo "small-spacer" ;;
+            file-tile)
+                url="$(field "persistent-apps.$i.tile-data.file-data._CFURLString")"
+                [[ -n "$url" ]] && echo "app $(url_to_path "$url")"
+                ;;
+        esac
+    done
+
+    count="$(field persistent-others)"
+    for (( i = 0; i < ${count:-0}; i++ )); do
+        [[ "$(field "persistent-others.$i.tile-type")" == directory-tile ]] || continue
+        url="$(field "persistent-others.$i.tile-data.file-data._CFURLString")"
+        [[ -n "$url" ]] || continue
+        echo "folder sort=$(field "persistent-others.$i.tile-data.arrangement") display=$(field "persistent-others.$i.tile-data.displayas") view=$(field "persistent-others.$i.tile-data.showas") $(url_to_path "$url")"
+    done
+
+    for key in "${SETTINGS[@]}"; do
+        type="$(defaults read-type "$domain" "$key" 2>/dev/null)" || continue
+        type="${type#Type is }"
+        value="$(defaults read "$domain" "$key")"
+        if [[ "$type" == boolean ]]; then
+            [[ "$value" == 1 ]] && value=true || value=false
+        fi
+        echo "set $key $type $value"
+    done
+}
+
+# The file's apps, spacers and folders that exist on this Mac, one per line.
+# Reports the ones that do not on stderr when $2 is "report".
+wanted_items() {
+    local file="$1" report="${2:-}" line path
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        case "$line" in
+            "app "*) path="${line#app }" ;;
+            "folder "*) path="${line#folder * * * }" ;;
+            spacer|small-spacer) echo "$line"; continue ;;
+            *) continue ;;
+        esac
+        if [[ -e "$(expand_home "$path")" ]]; then
+            echo "$line"
+        elif [[ "$report" == report ]]; then
+            echo "  not on this Mac, left out: $path" >&2
+        fi
+    done < "$file"
+}
+
+matches() {
+    local file="$1" current line
+    current="$(snapshot)"
+    [[ "$(wanted_items "$file")" == "$(grep -E '^(app |folder |spacer$|small-spacer$)' <<<"$current" || true)" ]] || return 1
+    while IFS= read -r line; do
+        grep -qxF -- "$line" <<<"$current" || return 1
+    done < <(grep -E '^set ' "$file" || true)
+}
+
+apply() {
+    local file="$1" line path key type value backup
+
+    if [[ "$domain" == com.apple.dock ]]; then
+        backup="${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles/dock-layout.$(date +%Y%m%d-%H%M%S)"
+        mkdir -p "$(dirname "$backup")"
+        snapshot > "$backup"
+        echo "  previous Dock saved to ${backup/#$HOME/\~} (dock-layout apply <that file> puts it back)"
+    fi
+
+    defaults write "$domain" persistent-apps -array
+    defaults write "$domain" persistent-others -array
+    while IFS= read -r line; do
+        case "$line" in
+            spacer|small-spacer)
+                defaults write "$domain" persistent-apps -array-add \
+                    "<dict><key>tile-data</key><dict/><key>tile-type</key><string>$line-tile</string></dict>"
+                ;;
+            "app "*)
+                path="$(xml_escape "$(expand_home "${line#app }")")"
+                defaults write "$domain" persistent-apps -array-add \
+                    "<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>$path</string><key>_CFURLStringType</key><integer>0</integer></dict></dict><key>tile-type</key><string>file-tile</string></dict>"
+                ;;
+            "folder "*)
+                read -r _ sort display view _ <<<"$line"
+                path="$(xml_escape "$(expand_home "${line#folder * * * }")")"
+                defaults write "$domain" persistent-others -array-add \
+                    "<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>$path</string><key>_CFURLStringType</key><integer>0</integer></dict><key>arrangement</key><integer>${sort#sort=}</integer><key>displayas</key><integer>${display#display=}</integer><key>showas</key><integer>${view#view=}</integer><key>file-type</key><integer>2</integer></dict><key>tile-type</key><string>directory-tile</string></dict>"
+                ;;
+        esac
+    done < <(wanted_items "$file" report)
+
+    while read -r _ key type value; do
+        case "$type" in
+            boolean) defaults write "$domain" "$key" -bool "$value" ;;
+            integer) defaults write "$domain" "$key" -int "$value" ;;
+            float) defaults write "$domain" "$key" -float "$value" ;;
+            string) defaults write "$domain" "$key" -string "$value" ;;
+            *) echo "  unknown type '$type' for $key, skipped" >&2 ;;
+        esac
+    done < <(grep -E '^set ' "$file" || true)
+
+    # The Dock only reads its preferences at launch; launchd starts it again.
+    [[ "$domain" == com.apple.dock ]] && killall Dock 2>/dev/null
+    return 0
+}
+
+[[ "$(uname -s)" == Darwin ]] || { echo "dock-layout: macOS only" >&2; exit 1; }
+
+case "${1:-}" in
+    snapshot) snapshot ;;
+    matches) [[ -f "${2:-}" ]] || usage; matches "$2" ;;
+    apply) [[ -f "${2:-}" ]] || usage; apply "$2" ;;
+    *) usage ;;
+esac

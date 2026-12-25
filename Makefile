@@ -6,7 +6,7 @@ DRY_RUN   ?= 0
 export DOTFILES
 export DRY_RUN
 
-.PHONY: install link brew terminfo unlink freeze deepfreeze sync-install sync-uninstall launchd-install launchd-uninstall dry-run help
+.PHONY: install link brew terminfo unlink freeze deepfreeze dock-freeze sync-install sync-uninstall launchd-install launchd-uninstall tailscale-restart-install tailscale-restart-uninstall dry-run help
 
 install:
 	@DOTFILES="$(DOTFILES)" DRY_RUN="$(DRY_RUN)" $(DOTFILES_DIR)scripts/bootstrap.sh install
@@ -30,6 +30,9 @@ freeze:
 deepfreeze:
 	@DOTFILES="$(DOTFILES)" DRY_RUN="$(DRY_RUN)" $(DOTFILES_DIR)scripts/bootstrap.sh deepfreeze
 
+dock-freeze:
+	@DOTFILES="$(DOTFILES)" DRY_RUN="$(DRY_RUN)" $(DOTFILES_DIR)scripts/bootstrap.sh dock-freeze
+
 sync-install:
 	@DOTFILES="$(DOTFILES)" DRY_RUN="$(DRY_RUN)" $(DOTFILES_DIR)scripts/bootstrap.sh sync-install
 
@@ -42,6 +45,12 @@ launchd-install:
 launchd-uninstall:
 	@DOTFILES="$(DOTFILES)" DRY_RUN="$(DRY_RUN)" $(DOTFILES_DIR)scripts/bootstrap.sh launchd-uninstall
 
+tailscale-restart-install:
+	@DOTFILES="$(DOTFILES)" DRY_RUN="$(DRY_RUN)" $(DOTFILES_DIR)scripts/bootstrap.sh tailscale-restart-install
+
+tailscale-restart-uninstall:
+	@DOTFILES="$(DOTFILES)" DRY_RUN="$(DRY_RUN)" $(DOTFILES_DIR)scripts/bootstrap.sh tailscale-restart-uninstall
+
 dry-run:
 	@$(MAKE) install DRY_RUN=1
 
@@ -52,11 +61,15 @@ help:
 	@echo "make terminfo      Install Ghostty terminal definition (macOS/Linux)"
 	@echo "make unlink        Remove source line from ~/.zshrc"
 	@echo "make freeze        Snapshot installed brew packages into Brewfile"
-	@echo "make deepfreeze    freeze + runtime versions + git config + shell-rc + launchd agents"
+	@echo "make deepfreeze    freeze + runtime versions + git config + shell-rc + launchd agents + Dock"
+	@echo "make dock-freeze   Snapshot this Mac's Dock into dock/layout (make install applies it)"
 	@echo "make sync-install  Install repo-sync launchd agent (macOS)"
 	@echo "make sync-uninstall Uninstall repo-sync launchd agent"
 	@echo "make launchd-install   Install custom launchd agents captured under launchd/"
 	@echo "make launchd-uninstall Uninstall custom launchd agents captured under launchd/"
+	@echo "make tailscale-restart-install   Allow restarting a stale tailscaled without a password (sudo)"
+	@echo "make tailscale-restart-uninstall Remove that sudoers rule"
 	@echo "make dry-run       Preview what install would do"
 	@echo ""
 	@echo "Targets support DRY_RUN=1:  make link DRY_RUN=1"
+	@echo "TRACE=1 prints every command the bootstrap script runs, for debugging it."

@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# with-hooks <command> [args...]
+#
+# Run a command with the hook scripts registered for it:
+#
+#   hooks/<command>/before/*              before every run of <command>
+#   hooks/<command>/before-<subcommand>/* before `<command> <subcommand> ...`
+#   hooks/<command>/after/*               after every run
+#   hooks/<command>/after-<subcommand>/*  after `<command> <subcommand> ...`
+#
+# A hook is any executable file; they run in name order, in the directory the
+# command was run from, with the command's own arguments. They also get
+# HOOK_COMMAND, HOOK_SUBCOMMAND, HOOK_PHASE and (after-hooks) HOOK_STATUS, the
+# command's exit code.
+#
+#   - A before-hook that exits non-zero cancels the command.
+#   - After-hooks run whatever the exit code; check HOOK_STATUS if it matters.
+#   - Hook output goes to stderr, so the command's stdout stays as it was.
+#   - The command's exit code is what with-hooks returns.
+#
+# This is a plain executable so that anything can use it: .hooks.zsh generates
+# a shell function per hooked command that calls it, and a script, an agent
+# harness hook or an MDM command can call it the same way.
+#
+# The subcommand is matched loosely (the first hooked word that comes before
+# any other plain word, allowing for options and their values, as in
+# `git -C dir init`), so a hook must check its arguments for itself.
+
+set -u
+
+if [[ $# -lt 1 ]]; then
+    echo "usage: with-hooks <command> [args...]" >&2
+    exit 64
+fi
+
+cmd="$1"; shift
+name="${cmd##*/}"
+
+# A hook that runs a hooked command gets the plain command.
+if [[ -n "${WITH_HOOKS_ACTIVE:-}" ]]; then
+    exec "$cmd" "$@"
+fi
+
+hooks_dir="${HOOKS_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/hooks}/$name"
+[[ -d "$hooks_dir" ]] || exec "$cmd" "$@"
+
+sub=""
+after_option=0
+for arg in "$@"; do
+    if [[ "$arg" == -* ]]; then
+        after_option=1
+        continue
+    fi
+    if [[ "$arg" != */* ]] && [[ -d "$hooks_dir/before-$arg" || -d "$hooks_dir/after-$arg" ]]; then
+        sub="$arg"
+        break
+    fi
+    (( after_option )) || break   # a plain word that is no option's value: the real subcommand
+    after_option=0
+done
+
+run_hooks() {
+    local phase="$1" status="$2"; shift 2
+    local dir hook rc
+    for dir in "$hooks_dir/$phase" ${sub:+"$hooks_dir/$phase-$sub"}; do
+        [[ -d "$dir" ]] || continue
+        for hook in "$dir"/*; do
+            [[ -f "$hook" && -x "$hook" ]] || continue
+            WITH_HOOKS_ACTIVE=1 HOOK_COMMAND="$name" HOOK_SUBCOMMAND="$sub" \
+                HOOK_PHASE="$phase" HOOK_STATUS="$status" "$hook" "$@" >&2
+            rc=$?
+            if [[ "$phase" == before && $rc -ne 0 ]]; then
+                echo "with-hooks: ${hook#"${hooks_dir%/*}/"} stopped \`$name${sub:+ $sub}\` (exit $rc)" >&2
+                return "$rc"
+            fi
+        done
+    done
+    return 0
+}
+
+run_hooks before "" "$@" || exit $?
+"$cmd" "$@"
+status=$?
+run_hooks after "$status" "$@"
+exit "$status"

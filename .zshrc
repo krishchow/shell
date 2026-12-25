@@ -10,3 +10,8 @@ source "$DOTFILES/.git-exclude.zsh"
 source "$DOTFILES/.agent-sync.zsh"
 source "$DOTFILES/.secrets.zsh"
 source "$DOTFILES/.scripts.zsh"
+source "$DOTFILES/.tailscale.zsh"
+source "$DOTFILES/.hooks.zsh"
+
+# direnv goes last so its prompt hook runs after everything above.
+command -v direnv >/dev/null && eval "$(direnv hook zsh)"

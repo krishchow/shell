@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-set -xeuo pipefail
+set -euo pipefail
+# TRACE=1 prints every command as it runs (bash -x), for debugging this script.
+[[ "${TRACE:-0}" == "1" ]] && set -x
 
 DOTFILES="${DOTFILES:-$HOME/projects/shell}"
 ZSHRC="$HOME/.zshrc"
@@ -20,6 +22,25 @@ run() {
         return 0
     fi
     "$@"
+}
+
+# Run a command with sudo, saying first what the password is for and exactly
+# what will run with it. sudo's own prompt is a bare "Password:", which explains
+# nothing in the middle of install output. Silent when sudo won't need to ask.
+#   sudo_for "<why, in a sentence or two>" <command> [args...]
+sudo_for() {
+    local reason="$1"; shift
+    if ! sudo -n true 2>/dev/null; then
+        {
+            echo ""
+            echo "🔑 Your password is needed for one step (sudo):"
+            echo "$reason" | fold -s -w 76 | sed 's/^/     /'
+            echo "   It runs:  sudo $*"
+            echo "   To skip:  press Enter with no password. The rest carries on."
+            echo ""
+        } >&2
+    fi
+    sudo -p "   Password for %u: " "$@"
 }
 
 # ────────────────────────────── zshrc bootstrap ──────────────────────────────
@@ -176,6 +197,57 @@ freeze_runtime_versions() {
             info "pyenv global is 'system' or unset — nothing to pin"
         fi
     fi
+
+    if command -v tfenv &>/dev/null; then
+        # Every installed version goes to .tfenv-versions; the default is
+        # resolved from / so this repo's own .terraform-version can't shadow it.
+        local tf_versions tf_default
+        tf_versions="$(tfenv list 2>/dev/null | sed -E 's/^[* ]+//; s/ .*//' | grep -E '^[0-9]' || true)"
+        tf_default="$(cd / && unset TFENV_TERRAFORM_VERSION && tfenv version-name 2>/dev/null || true)"
+        if [[ -n "$tf_versions" ]]; then
+            if [[ "$DRY_RUN" == "1" ]]; then
+                dry "write $(echo $tf_versions) to $DOTFILES/.tfenv-versions"
+            else
+                echo "$tf_versions" > "$DOTFILES/.tfenv-versions"
+                ok "Pinned tfenv installed versions: $(echo $tf_versions)"
+            fi
+        else
+            info "No tfenv versions installed — skipping .tfenv-versions"
+        fi
+        if [[ "$tf_default" =~ ^[0-9] ]]; then
+            if [[ "$DRY_RUN" == "1" ]]; then
+                dry "write $tf_default to $DOTFILES/.terraform-version"
+            else
+                echo "$tf_default" > "$DOTFILES/.terraform-version"
+                ok "Pinned tfenv default version: $tf_default"
+            fi
+        else
+            info "No tfenv default version set — skipping .terraform-version"
+        fi
+    fi
+}
+
+# ────────────────────────────── dock freeze ──────────────────────────────
+
+freeze_dock() {
+    local layout="$DOTFILES/dock/layout"
+
+    [[ "$(uname -s)" == Darwin ]] || return 0
+    info "Freezing the Dock layout..."
+
+    if [[ "$DRY_RUN" == "1" ]]; then
+        dry "write this Mac's Dock (apps, folders, settings) to $layout"
+        return 0
+    fi
+
+    mkdir -p "$(dirname "$layout")"
+    {
+        echo "# Dock layout: apps left to right, then folders, then settings."
+        echo "# Written by \`make dock-freeze\` / \`make deepfreeze\`, applied by \`make install\`."
+        echo "# Format: scripts/dock-layout."
+        "$DOTFILES/scripts/dock-layout" snapshot
+    } > "$layout"
+    ok "Dock layout written to dock/layout ($(grep -c '^app ' "$layout") apps)"
 }
 
 # ────────────────────────────── git config freeze ──────────────────────────────
@@ -411,10 +483,69 @@ uninstall_sync() {
     fi
 }
 
+# ────────────────────────────── tailscale restart rule ──────────────────────────────
+
+# .tailscale.zsh restarts tailscaled when a brew upgrade leaves the old daemon
+# running. The daemon is a root launchd service, so doing that without a
+# password prompt needs a sudoers rule for exactly that one command.
+TAILSCALE_SUDOERS="/etc/sudoers.d/dotfiles-tailscale-restart"
+
+install_tailscale_restart() {
+    info "Installing the tailscale restart sudoers rule..."
+
+    # Both names Homebrew has used for the daemon's launchd label, so the rule
+    # holds whichever one this machine has, and can be installed before the
+    # service is first started.
+    local kickstart="/bin/launchctl kickstart -k system"
+    local rule
+    rule="$(id -un) ALL=(root) NOPASSWD: $kickstart/sh.brew.tailscale, $kickstart/homebrew.mxcl.tailscale"
+
+    if [[ "$DRY_RUN" == "1" ]]; then
+        dry "write '$rule' to $TAILSCALE_SUDOERS (root:wheel 0440, checked with visudo)"
+        return 0
+    fi
+
+    local tmpfile
+    tmpfile="$(mktemp)"
+    {
+        echo "# Managed by $DOTFILES (make install / make tailscale-restart-install)."
+        echo "# Lets scripts/tailscale-sync restart tailscaled without a password after a brew upgrade."
+        echo "$rule"
+    } > "$tmpfile"
+
+    # A sudoers file with a syntax error locks sudo out entirely: check first.
+    if ! visudo -cf "$tmpfile" >/dev/null; then
+        rm -f "$tmpfile"
+        err "Generated sudoers rule failed visudo's check — nothing installed"
+        return 1
+    fi
+
+    if ! sudo_for "Tailscale: after a brew upgrade the old tailscaled keeps running, and every tailscale command warns 'client version != tailscaled server version'. Restarting it takes root. This writes one sudoers file that lets $(id -un) run that single restart command without a password, so it is fixed automatically from now on. It grants nothing else." \
+            install -m 0440 -o root -g wheel "$tmpfile" "$TAILSCALE_SUDOERS"; then
+        rm -f "$tmpfile"
+        warn "Skipped: $TAILSCALE_SUDOERS was not written"
+        return 1
+    fi
+    rm -f "$tmpfile"
+    ok "Installed $TAILSCALE_SUDOERS — a stale tailscaled is now restarted without asking"
+}
+
+uninstall_tailscale_restart() {
+    info "Removing the tailscale restart sudoers rule..."
+
+    if [[ ! -e "$TAILSCALE_SUDOERS" ]]; then
+        ok "Sudoers rule not installed"
+        return 0
+    fi
+
+    run sudo_for "Removes the sudoers file that lets $(id -un) restart tailscaled without a password." rm -f "$TAILSCALE_SUDOERS"
+    ok "Removed $TAILSCALE_SUDOERS"
+}
+
 # ────────────────────────────── dispatch ──────────────────────────────
 
 usage() {
-    echo "Usage: $0 {link|brew|terminfo|unlink|install|freeze|deepfreeze|sync-install|sync-uninstall|launchd-install|launchd-uninstall}"
+    echo "Usage: $0 {link|brew|terminfo|unlink|install|freeze|deepfreeze|dock-freeze|sync-install|sync-uninstall|launchd-install|launchd-uninstall|tailscale-restart-install|tailscale-restart-uninstall}"
     echo ""
     echo "  link                Bootstrap ~/.zshrc source line"
     echo "  brew                Install Homebrew + Brewfile packages"
@@ -422,11 +553,14 @@ usage() {
     echo "  unlink              Remove source line from ~/.zshrc"
     echo "  install             Full setup: link + all installers"
     echo "  freeze              Snapshot installed brew packages into Brewfile"
-    echo "  deepfreeze          freeze + runtime versions + git config + shell-rc + launchd agents"
+    echo "  deepfreeze          freeze + runtime versions + git config + shell-rc + launchd agents + Dock"
+    echo "  dock-freeze         Snapshot this Mac's Dock into dock/layout"
     echo "  sync-install        Install repo-sync launchd agent"
     echo "  sync-uninstall      Uninstall repo-sync launchd agent"
     echo "  launchd-install     Install custom launchd agents captured under launchd/"
     echo "  launchd-uninstall   Uninstall custom launchd agents captured under launchd/"
+    echo "  tailscale-restart-install    Allow restarting a stale tailscaled without a password (sudoers rule)"
+    echo "  tailscale-restart-uninstall  Remove that sudoers rule"
     echo ""
     echo "Environment:"
     echo "  DRY_RUN=1  Preview without making changes"
@@ -459,7 +593,11 @@ case "${1:-}" in
         freeze_runtime_versions
         freeze_git_config
         freeze_launchd_agents
+        freeze_dock
         "$DOTFILES/scripts/deepfreeze-shell.sh"
+        ;;
+    dock-freeze)
+        freeze_dock
         ;;
     sync-install)
         install_sync
@@ -472,6 +610,12 @@ case "${1:-}" in
         ;;
     launchd-uninstall)
         uninstall_launchd_agents
+        ;;
+    tailscale-restart-install)
+        install_tailscale_restart
+        ;;
+    tailscale-restart-uninstall)
+        uninstall_tailscale_restart
         ;;
     *)
         usage

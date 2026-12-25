@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# After `git init`: give a brand-new repository the default .gitignore from
+# git/gitignore.default, so OS clutter and credential files are ignored before
+# the first commit. Leaves alone: a failed init, a bare repo, a repo that
+# already has a .gitignore, and a repo that already has commits (re-running
+# `git init` there must not add files).
+
+[[ "${HOOK_STATUS:-0}" == 0 ]] || exit 0
+
+template="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/git/gitignore.default"
+[[ -f "$template" ]] || exit 0
+
+# Global options before the subcommand: only -C changes where the repo lands.
+while [[ $# -gt 0 && "$1" != init ]]; do
+    case "$1" in
+        -C) cd "$2" 2>/dev/null || exit 0; shift 2 ;;
+        -c|--git-dir|--work-tree|--namespace|--exec-path|--super-prefix|--config-env) shift 2 ;;
+        -*) shift ;;
+        *) exit 0 ;;   # some other subcommand
+    esac
+done
+[[ "${1:-}" == init ]] || exit 0
+shift
+
+# git init [options] [directory]
+dir=.
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --bare) exit 0 ;;
+        -b|--initial-branch|--template|--separate-git-dir|--object-format|--ref-format) shift 2 ;;
+        --) shift; [[ $# -gt 0 ]] && dir="$1"; break ;;
+        -*) shift ;;
+        *) dir="$1"; shift ;;
+    esac
+done
+
+cd "$dir" 2>/dev/null || exit 0
+[[ "$(git rev-parse --is-bare-repository 2>/dev/null)" == false ]] || exit 0
+top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+[[ -e "$top/.gitignore" ]] && exit 0
+git rev-parse --verify --quiet HEAD >/dev/null && exit 0
+
+cp "$template" "$top/.gitignore"
+[[ "$template" == "$HOME"/* ]] && template="~${template#"$HOME"}"
+echo "✓ Added default .gitignore (from $template)"

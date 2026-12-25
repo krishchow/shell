@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# tailscale-sync [--if-idle] [--no-prompt] [--force]
+#
+# Restart tailscaled when it is older than the installed tailscale CLI.
+#
+# `brew upgrade` swaps the tailscale keg, and with it the CLI, but never
+# restarts the root launchd daemon (that needs sudo). The old tailscaled then
+# keeps running until the next reboot, and every `tailscale` command prints
+# 'Warning: client version ... != tailscaled server version ...'.
+#
+# Called from three places, so the daemon is brought back in step at the first
+# chance and before the CLI can print that warning:
+#   hooks/brew/after        right after any brew command (the upgrade itself)
+#   hooks/tailscale/before  right before any tailscale command
+#   .tailscale.zsh          at the next prompt of any open shell (--if-idle --no-prompt)
+#
+# The common case costs nothing: the keg the daemon was last confirmed to run
+# from is kept in a stamp file, and while the keg symlink still points there
+# this exits without asking the daemon anything.
+#
+#   --if-idle    leave the daemon alone while TCP connections are open over the
+#                tailnet (they stall while the tunnel is down, and may drop)
+#   --no-prompt  never ask for a password: restart only if sudo allows it
+#                silently (`make tailscale-restart-install` sets that up)
+#   --force      restart even when the versions already match
+#
+# Exit code: 0 when the daemon is current (or was made so, or is not running),
+# 1 when a restart was needed but did not happen or did not come back.
+
+set -u
+
+if_idle=0 no_prompt=0 force=0
+for arg in "$@"; do
+    case "$arg" in
+        --if-idle) if_idle=1 ;;
+        --no-prompt) no_prompt=1 ;;
+        --force) force=1 ;;
+        *) echo "usage: tailscale-sync [--if-idle] [--no-prompt] [--force]" >&2; exit 64 ;;
+    esac
+done
+
+[[ "$(uname -s)" == Darwin ]] || exit 0
+
+keg_link="${TAILSCALE_KEG_LINK:-}"
+if [[ -z "$keg_link" ]]; then
+    for candidate in /opt/homebrew/opt/tailscale /usr/local/opt/tailscale; do
+        if [[ -e "$candidate" ]]; then keg_link="$candidate"; break; fi
+    done
+fi
+[[ -n "$keg_link" ]] || exit 0
+keg="$(cd -P "$keg_link" 2>/dev/null && pwd -P)" || exit 0
+ts="$keg/bin/tailscale"
+
+stamp="${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles/tailscale-daemon-keg"
+if (( ! force )) && [[ -r "$stamp" && "$(<"$stamp")" == "$keg" ]]; then
+    exit 0
+fi
+
+dotfiles="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+dotfiles_shown="$dotfiles"
+[[ "$dotfiles" == "$HOME"/* ]] && dotfiles_shown="~${dotfiles#"$HOME"}"
+
+client="" daemon=""
+# Sets client and daemon. Fails when the daemon is not answering.
+versions() {
+    local json
+    json="$("$ts" version --daemon --json 2>/dev/null)" || return 1
+    client="$(sed -n 's/.*"long": *"\([^"]*\)".*/\1/p' <<<"$json")"
+    daemon="$(sed -n 's/.*"daemonLong": *"\([^"]*\)".*/\1/p' <<<"$json")"
+    [[ -n "$client" && -n "$daemon" ]]
+}
+
+# Running, Stopped, NeedsLogin, ... or nothing.
+backend_state() {
+    "$ts" status --json --peers=false 2>/dev/null | sed -n 's/.*"BackendState": *"\([^"]*\)".*/\1/p'
+}
+
+# One "<peer>:<port>" per established TCP connection whose local end is one of
+# this machine's tailnet addresses. It matches those exact addresses, not
+# 100.64.0.0/10, which carrier NAT and other VPNs use as well. Sessions that
+# tailscaled terminates itself (Tailscale SSH, serve) do not show up here.
+connections() {
+    local ips
+    ips="$("$ts" ip 2>/dev/null | tr '\n' ' ')"
+    [[ -n "${ips// /}" ]] || return 0
+    { "$ts" status 2>/dev/null; echo "--netstat--"; netstat -anW -p tcp 2>/dev/null; } | awk -v ips="$ips" '
+        BEGIN { n = split(ips, a, " "); for (i = 1; i <= n; i++) mine[a[i]] = 1 }
+        /^--netstat--$/ { ns = 1; next }
+        !ns { if ($1 ~ /^[0-9]/) name[$1] = $2; next }
+        $NF == "ESTABLISHED" {
+            l = $4; sub(/\.[0-9]+$/, "", l)
+            if (!(l in mine)) next
+            r = $5; port = r; sub(/.*\./, "", port); sub(/\.[0-9]+$/, "", r)
+            print ((r in name) ? name[r] : r) ":" port
+        }'
+}
+
+# "3 connection(s) open over the tailnet (a:22, b:5432)" from connections' output.
+describe() {
+    local total uniq shown
+    total="$(grep -c . <<<"$1")"
+    uniq="$(sort -u <<<"$1")"
+    shown="$(head -3 <<<"$uniq" | paste -sd, - | sed 's/,/, /g')"
+    [[ "$(grep -c . <<<"$uniq")" -gt 3 ]] && shown="$shown, ..."
+    echo "$total connection(s) open over the tailnet ($shown)"
+}
+
+service_label() {
+    local label
+    for label in sh.brew.tailscale homebrew.mxcl.tailscale; do
+        if [[ -e "/Library/LaunchDaemons/$label.plist" ]]; then echo "$label"; return 0; fi
+    done
+    return 1
+}
+
+if ! versions; then
+    exit 0   # daemon not running: nothing to bring in step
+fi
+if (( ! force )) && [[ "$client" == "$daemon" ]]; then
+    mkdir -p "$(dirname "$stamp")" && echo "$keg" > "$stamp"
+    exit 0
+fi
+
+# One restart at a time; a lock left behind by a killed run expires after 2 minutes.
+lock="${TMPDIR:-/tmp}/dotfiles-tailscale-sync.lock"
+if ! mkdir "$lock" 2>/dev/null; then
+    [[ -n "$(find "$lock" -maxdepth 0 -mmin +2 2>/dev/null)" ]] || exit 0
+    rmdir "$lock" 2>/dev/null
+    mkdir "$lock" 2>/dev/null || exit 0
+fi
+trap 'rmdir "$lock" 2>/dev/null' EXIT
+
+stale="tailscale: tailscaled is still ${daemon%%-*} but ${client%%-*} is installed."
+open="$(connections)"
+
+if (( if_idle )) && [[ -n "$open" ]]; then
+    echo "$stale Leaving it for now: $(describe "$open")."
+    echo "tailscale: the next \`tailscale\` command restarts it, or run \`tailscale-restart\`."
+    exit 1
+fi
+
+if ! label="$(service_label)"; then
+    echo "$stale No Homebrew tailscaled daemon found in /Library/LaunchDaemons to restart." >&2
+    exit 1
+fi
+
+before="$(backend_state)"
+started=$SECONDS
+if ! sudo -n /bin/launchctl kickstart -k "system/$label" >/dev/null 2>&1; then
+    if (( no_prompt )) || [[ ! -t 2 ]] || ! { : </dev/tty; } 2>/dev/null; then
+        echo "$stale Restarting it needs sudo: run \`tailscale-restart\`,"
+        echo "tailscale: or \`make -C $dotfiles_shown tailscale-restart-install\` once so it never has to ask."
+        exit 1
+    fi
+    echo "$stale"
+    echo "tailscale: restarting it needs your password (it is a root service). Run \`make -C $dotfiles_shown\` once to stop this asking."
+    if ! sudo -p "tailscale: password for %u to restart tailscaled: " /bin/launchctl kickstart -k "system/$label" >/dev/null; then
+        echo "tailscale: not restarted." >&2
+        exit 1
+    fi
+    started=$SECONDS
+fi
+[[ -n "$open" ]] && echo "tailscale: $(describe "$open") may stall for a moment."
+
+from="${daemon%%-*}"
+state=""
+for _ in $(seq 1 40); do
+    sleep 0.5
+    versions && [[ "$client" == "$daemon" ]] || continue
+    state="$(backend_state)"
+    [[ -z "$before" || "$state" == "$before" ]] || continue
+    mkdir -p "$(dirname "$stamp")" && echo "$keg" > "$stamp"
+    echo "tailscale: restarted tailscaled $from → ${daemon%%-*} (${state:-up} again after $(( SECONDS - started ))s)"
+    exit 0
+done
+
+echo "tailscale: tailscaled was restarted but is not back to ${before:-running} after $(( SECONDS - started ))s (now: ${state:-not answering})." >&2
+echo "tailscale: check \`tailscale status\` and ${keg%/Cellar/*}/var/log/tailscaled.log" >&2
+exit 1

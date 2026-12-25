@@ -22,6 +22,7 @@ make dry-run
 - **Homebrew + Brewfile** — formulas, casks, and npm packages
 - **Installers** — idempotent setup for tools brew doesn't cover (nvm, Maestro, git-lfs)
 - **chpwd hooks** — auto-link per-repo `.git/info/exclude` files and symlink `.agents/skills` ↔ `.claude/skills` on `cd` (one set of skill files for every harness)
+- **Command hooks** — scripts under `hooks/` that run before or after a command (`scripts/with-hooks`). `git init` gets a default `.gitignore`; `brew` and `tailscale` keep the tailscale daemon on the same version as its CLI
 - **repo-sync** — launchd agent that fetches all repos under `~/projects` hourly
 
 ## Common tasks
@@ -33,6 +34,10 @@ make dry-run
 | Link / migrate agent skills dir | `agent-sync-init` (`agent-sync-status` to check) |
 | Alias `main` → `master` everywhere | `alias_main_to_master.sh` |
 | Install repo-sync agent | `make sync-install` |
+| Save the current Dock so `make install` reproduces it | `make dock-freeze` |
+| Change the default `.gitignore` for new repos | edit `git/gitignore.default` |
+| Add a hook before/after a command | drop an executable in `hooks/<command>/<before\|after>[-<subcommand>]/` |
+| Restart tailscaled now | `tailscale-restart` |
 | Add a new dependency | See `make help` or `.agents/skills/add-installer/SKILL.md` |
 
 ## Ghostty terminal support

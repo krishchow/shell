@@ -14,6 +14,7 @@
 - **`ignore/`** — per-repo `.git/info/exclude` files auto-symlinked via `chpwd` hook (`.git-exclude.zsh`). Manual commands: `init-git-exclude`, `edit-git-exclude`, `link-git-exclude`.
 - **`agent-sync/`** — legacy per-repo state files from the old rsync mirror, now only read to migrate a repo's copy to a symlink. `.agent-sync.zsh` links `.agents/skills` ↔ `.claude/skills` on `cd` (the real directory is authoritative). Manual commands: `agent-sync-init`, `agent-sync-status`.
 - **`repo-sync/`** — launchd agent that fetches all repos under `~/projects` hourly. Installed via `make sync-install`.
+- **`hooks/`** — command hooks: executables at `hooks/<command>/<before|after>[-<subcommand>]/<name>`, run by `scripts/with-hooks` (on PATH). `.hooks.zsh` wraps each hooked command (`git`, `brew`, `tailscale`) in a shell function that calls it. Hooks so far: `git init` gets a default `.gitignore` from `git/gitignore.default`; `brew` and `tailscale` run `scripts/tailscale-sync`, which restarts a `tailscaled` left stale by a brew upgrade.
 - **chpwd hook pattern** — detection + match + action, silent on no-match, `return 0` not 1. See `.agents/skills/chpwd-tool/SKILL.md` for the template when creating new ones.
 
 ## Git

@@ -1,0 +1,24 @@
+# Dock layout: apps left to right, then folders, then settings.
+# Written by `make dock-freeze` / `make deepfreeze`, applied by `make install`.
+# Format: scripts/dock-layout.
+app /System/Applications/Apps.app
+app /System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app
+app /Applications/Firefox.app
+app /System/Applications/Messages.app
+app /System/Applications/Mail.app
+app /System/Applications/Maps.app
+app /System/Applications/Photos.app
+app /System/Applications/FaceTime.app
+app /System/Applications/Phone.app
+app /System/Applications/Reminders.app
+app /System/Applications/Notes.app
+app /System/Applications/TV.app
+app /System/Applications/Music.app
+app /System/Applications/Games.app
+app /System/Applications/App Store.app
+app /System/Applications/iPhone Mirroring.app
+app /System/Applications/System Settings.app
+app /Applications/Ghostty.app
+app /Applications/ChatGPT.app
+app /Applications/Rex.app
+set wvous-br-corner integer 14

@@ -24,6 +24,14 @@ for _pnpm_bin in "$PNPM_HOME" "$PNPM_HOME/bin"; do
 done
 unset _pnpm_bin
 
+# PostgreSQL client tools (psql, pg_dump, ...). Homebrew keeps libpq keg-only
+# because it ships the same binaries as the full postgresql formula, so they are
+# not linked into the Homebrew bin dir and need their own PATH entry.
+for _libpq_bin in /opt/homebrew/opt/libpq/bin /usr/local/opt/libpq/bin; do
+  [[ -d $_libpq_bin ]] && export PATH="$_libpq_bin:$PATH"
+done
+unset _libpq_bin
+
 # Google Cloud SDK
 export PATH="/opt/homebrew/share/google-cloud-sdk/bin:$PATH"
 

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# After any `brew` command: if it replaced the tailscale keg (upgrade, install,
+# reinstall, bundle), restart tailscaled now. Homebrew never restarts the root
+# daemon itself, which is what leaves an old tailscaled running under a new CLI.
+"$(dirname "${BASH_SOURCE[0]}")/../../../scripts/tailscale-sync"
+exit 0

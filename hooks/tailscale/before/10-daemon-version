@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Before any `tailscale` command: restart tailscaled if a Homebrew upgrade left
+# an older one running, so the CLI never prints its version-mismatch warning.
+# Never blocks the command.
+"$(dirname "${BASH_SOURCE[0]}")/../../../scripts/tailscale-sync"
+exit 0
