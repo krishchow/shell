@@ -1,0 +1,36 @@
+# Packages `make install` (or `make apt`) installs on Debian/Ubuntu: the Linux
+# counterpart of the Brewfile. One package per line, # starts a comment.
+# Kept by hand; `make freeze` does not touch it.
+
+# Base tools macOS already has, or that other installers here need
+ca-certificates
+curl
+git
+jq
+lsof
+make
+ncurses-bin
+unzip
+xz-utils
+zsh
+
+# From the Brewfile
+awscli
+default-jdk-headless
+direnv
+ffmpeg
+gh
+git-lfs
+golang-go
+neovim
+poppler-utils
+postgresql-client
+pre-commit
+shellcheck
+tmux
+tree
+
+# mDNS, which macOS has built in: this machine answers to <hostname>.local on
+# the local network, and can look up other .local names
+avahi-daemon
+libnss-mdns

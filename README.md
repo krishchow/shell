@@ -45,6 +45,17 @@ make dry-run
 | Choose again how this Mac sleeps by default (`make install` asks once) | `make sleep-default` |
 | Add a new dependency | See `make help` or `.agents/skills/add-installer/SKILL.md` |
 
+## Names for your machines
+
+- **On the same network:** `<hostname>.local`, through mDNS. Macs have it built
+  in; the Aptfile adds it to Linux (`avahi-daemon`, `libnss-mdns`).
+- **Anywhere on your tailnet:** `<hostname>`, through Tailscale's MagicDNS, after
+  `sudo tailscale up`. mDNS does not cross a tailnet.
+
+Both use the machine's hostname. To pick a readable one:
+`sudo hostnamectl set-hostname <name>` (on a Mac, System Settings › General ›
+Sharing › Local hostname).
+
 ## Tailscale sessions
 
 Run `tailscale status` in a fresh interactive zsh. Use ↑/↓ or j/k to choose
@@ -72,10 +83,14 @@ cd ~/projects/shell
 make terminfo
 ```
 
-On Linux, `make install` skips Homebrew and the Brewfile (including casks)
-automatically. It still links Zsh configuration and runs the other installers.
-Steps needing `pyenv` or `git-lfs` skip with a message if those commands are
-missing; install those tools with your system package manager and rerun setup.
+On Debian and Ubuntu, `make install` installs the packages in `Aptfile` with
+`sudo apt-get` instead of using Homebrew, then Tailscale from its own apt
+repository. `make apt` does just that part. On a bare machine, `sudo apt install
+git` to clone this repo, then run `bash scripts/bootstrap.sh install`. Run
+`chsh -s /usr/bin/zsh` once to make zsh the login shell.
+
+Not in Debian, so not installed: `actionlint`, `packer`, `pnpm`, `tfenv`, `uv`
+and the Brewfile's other extras. Steps that need a missing tool skip with a message.
 Both targets support `DRY_RUN=1`.
 If `make` is not installed, use `bash scripts/bootstrap.sh install` for full
 setup, or `bash scripts/bootstrap.sh terminfo` for just terminal support.

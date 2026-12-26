@@ -40,6 +40,8 @@ run() {
 #   sudo_for "<why, in a sentence or two>" <command> [args...]
 sudo_for() {
     local reason="$1"; shift
+    # Already root (a container, say), where sudo is often not even installed.
+    if (( EUID == 0 )); then "$@"; return; fi
     if ! sudo -n true 2>/dev/null; then
         {
             echo ""
@@ -670,10 +672,11 @@ configure_sleep_default() {
 # ────────────────────────────── dispatch ──────────────────────────────
 
 usage() {
-    echo "Usage: $0 {link|brew|terminfo|unlink|install|freeze|deepfreeze|dock-freeze|sync-install|sync-uninstall|launchd-install|launchd-uninstall|tailscale-restart-install|tailscale-restart-uninstall|lid-awake-install|lid-awake-uninstall|sleep-default}"
+    echo "Usage: $0 {link|brew|apt|terminfo|unlink|install|freeze|deepfreeze|dock-freeze|sync-install|sync-uninstall|launchd-install|launchd-uninstall|tailscale-restart-install|tailscale-restart-uninstall|lid-awake-install|lid-awake-uninstall|sleep-default}"
     echo ""
     echo "  link                Bootstrap ~/.zshrc source line"
-    echo "  brew                Install Homebrew + Brewfile packages"
+    echo "  brew                Install Homebrew + Brewfile packages (macOS)"
+    echo "  apt                 Install Aptfile packages + Tailscale (Debian/Ubuntu)"
     echo "  terminfo            Install Ghostty terminal definition (macOS/Linux)"
     echo "  unlink              Remove source line from ~/.zshrc"
     echo "  install             Full setup: link + all installers"
@@ -713,6 +716,10 @@ case "${1:-}" in
     brew)
         run_installers "00-homebrew.sh"
         run_installers "01-brewfile.sh"
+        ;;
+    apt)
+        run_installers "01-aptfile.sh"
+        run_installers "03-tailscale-apt.sh"
         ;;
     terminfo)
         run_installers "00-ghostty-terminfo.sh"
