@@ -6,6 +6,7 @@ check() {
 
 install() {
     if ! git -C "$DOTFILES" submodule update --init secrets; then
+        INSTALL_SKIPPED=1
         warn "Could not init secrets/ submodule (no access to the private repo from this machine?) — skipping"
     fi
 }

@@ -42,6 +42,7 @@ make dry-run
 | Keep the Mac awake, lid closed, while a command runs | `lid-awake run -- <command>` |
 | Turn that on, off, or check it | `lid-awake on`, `lid-awake off`, `lid-awake status` |
 | Let `lid-awake` work without a password | `make lid-awake-install` |
+| Log in to GitHub and Cloudflare (`make install` offers this once) | `make login` |
 | Choose again how this Mac sleeps by default (`make install` asks once) | `make sleep-default` |
 | Add a new dependency | See `make help` or `.agents/skills/add-installer/SKILL.md` |
 
@@ -51,6 +52,15 @@ make dry-run
   in; the Aptfile adds it to Linux (`avahi-daemon`, `libnss-mdns`).
 - **Anywhere on your tailnet:** `<hostname>`, through Tailscale's MagicDNS, after
   `sudo tailscale up`. mDNS does not cross a tailnet.
+- **On your own domain:** `<hostname>.<your domain>`, through public Cloudflare
+  records that `tailnet-dns` keeps in step with the tailnet. Try `tailnet-dns plan`,
+  then `tailnet-dns install` on one always-on machine. Settings are described at
+  the top of `scripts/tailnet-dns`.
+
+To accept ssh over the tailnet on a Mac or Linux machine, run `sudo tailscale up
+--ssh` when joining, or `sudo tailscale set --ssh` later. Access follows your
+tailnet's ssh rules, with no keys to copy, and a Mac does not need the Remote
+Login setting. On a Mac it needs the Homebrew `tailscale`, not the Tailscale app.
 
 Both use the machine's hostname. To pick a readable one:
 `sudo hostnamectl set-hostname <name>` (on a Mac, System Settings › General ›

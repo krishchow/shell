@@ -38,7 +38,11 @@ The check must be fast, cheap, and reliable. Prefer checking for the artifact th
 | Config/hook initialized | `git config --global --get foo.bar &>/dev/null` | checking file existence |
 | Rust crate | `command -v foo &>/dev/null` (cargo install --list is slow) | |
 
+Check for the result, not for something this repo wrote: the machine may have been set up by something else, and other tools rewrite config files and drop comments.
+
 ## install() Patterns
+
+Add what is missing and leave existing choices alone (a default version, a registry, a login), saying so with `info`. `install()` runs in a subshell: a failure is reported and the other installers still run. To give up without failing, set `INSTALL_SKIPPED=1` and `warn` why.
 
 Pick the right install method. Always use the official/supported way.
 

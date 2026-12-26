@@ -5,7 +5,7 @@ SSH_INCLUDE_BEGIN="# >>> dotfiles ssh >>>"
 SSH_INCLUDE_END="# <<< dotfiles ssh <<<"
 
 check() {
-    [[ -f "$SSH_CONFIG_FILE" ]] && grep -qF "$SSH_INCLUDE_BEGIN" "$SSH_CONFIG_FILE"
+    [[ -f "$SSH_CONFIG_FILE" ]] && grep -qF "Include $DOTFILES/secrets/ssh/config" "$SSH_CONFIG_FILE"
 }
 
 # Host blocks live in the private secrets/ submodule (secrets/ssh/config); this

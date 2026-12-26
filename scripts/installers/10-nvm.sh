@@ -24,7 +24,11 @@ install() {
         (
             set +eu
             \. "$HOME/.nvm/nvm.sh" --no-use
-            nvm install --default "$(cat "$DOTFILES/.nvmrc")"
-        ) || warn "Node $(cat "$DOTFILES/.nvmrc") not installed — re-run make install"
+            # Makes it the default only when there is no default yet.
+            nvm install "$(cat "$DOTFILES/.nvmrc")" || exit 1
+            if [[ "$(nvm version default)" != "$(nvm version "$(cat "$DOTFILES/.nvmrc")")" ]]; then
+                info "Kept your default Node, $(nvm version default). To switch: nvm alias default $(cat "$DOTFILES/.nvmrc")"
+            fi
+        ) || { INSTALL_SKIPPED=1; warn "Node $(cat "$DOTFILES/.nvmrc") not installed — re-run make install"; }
     fi
 }

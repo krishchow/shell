@@ -30,6 +30,9 @@ shellcheck
 tmux
 tree
 
+# So this machine accepts ssh (macOS: Tailscale SSH, or the Remote Login setting)
+openssh-server
+
 # mDNS, which macOS has built in: this machine answers to <hostname>.local on
 # the local network, and can look up other .local names
 avahi-daemon

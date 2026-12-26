@@ -32,5 +32,5 @@ install() {
     (( ${#wanted[@]} )) || return 0
     sudo_for "Aptfile: installs the packages listed in the Aptfile that are missing here." \
         env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=60 install -y -q --no-install-recommends "${wanted[@]}" \
-        || warn "Aptfile packages not installed — re-run make install, or make apt"
+        || { INSTALL_SKIPPED=1; warn "Aptfile packages not installed — re-run make install, or make apt"; }
 }
