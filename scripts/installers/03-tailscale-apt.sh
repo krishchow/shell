@@ -32,8 +32,9 @@ _tailscale_apt() {
 
 install() {
     if _tailscale_apt; then
-        info "Join your tailnet with: sudo tailscale up"
+        info "Join your tailnet, and accept ssh from your other machines, with: sudo tailscale up --ssh"
     else
+        INSTALL_SKIPPED=1
         warn "Tailscale not installed — re-run make install"
     fi
 }

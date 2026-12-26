@@ -55,6 +55,47 @@ sudo_for() {
     sudo -p "   Password for %u: " "$@"
 }
 
+# Offer to log in to a service during make install. Never fatal: a skipped or
+# failed login leaves the rest of the setup running.
+#   offer_login <key> <service> "<what it is for>" <command> [args...]
+# Answering "no" is remembered under <key>, so later installs don't ask again;
+# an installer's check() reads that with login_declined. `make login` asks again.
+LOGINS_DECLINED_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/logins-declined"
+
+login_declined() { grep -qxF "$1" "$LOGINS_DECLINED_FILE" 2>/dev/null; }
+
+offer_login() {
+    local key="$1" service="$2" reason="$3" answer="" rc=0 saved_trap
+    shift 3
+    INSTALL_SKIPPED=1   # until it works
+    if ! { : </dev/tty; } 2>/dev/null; then
+        info "Not logged in to $service, and no terminal to do it from. Later: make login"
+        return 1
+    fi
+    {
+        echo ""
+        echo "🔑 Log in to $service?"
+        echo "$reason" | fold -s -w 76 | sed 's/^/     /'
+        printf '   Enter to log in, or n to skip: '
+    } >/dev/tty
+    read -r answer </dev/tty || return 1
+    case "$answer" in
+        n|N|no|No|NO)
+            mkdir -p "$(dirname "$LOGINS_DECLINED_FILE")" && echo "$key" >> "$LOGINS_DECLINED_FILE"
+            info "Skipped. To log in later: make login"
+            return 1
+            ;;
+    esac
+    # Ctrl-C gives up on the login only, not on the rest of the install.
+    saved_trap="$(trap -p INT)"   # the progress line has one
+    trap : INT
+    "$@" </dev/tty || rc=$?
+    trap - INT
+    eval "$saved_trap"
+    if (( rc == 0 )); then INSTALL_SKIPPED=0; else warn "Not logged in to $service. To try again: make login"; fi
+    return "$rc"
+}
+
 # ────────────────────────────── zshrc bootstrap ──────────────────────────────
 
 bootstrap_zshrc() {
@@ -100,6 +141,27 @@ unlink_zshrc() {
 
 # ────────────────────────────── installers ──────────────────────────────
 
+# Homebrew may be installed without being on PATH: a new shell that has not
+# loaded .path yet, or a script started by something else.
+brew_on_path() {
+    local prefix
+    command -v brew &>/dev/null && return 0
+    for prefix in /opt/homebrew /usr/local; do
+        if [[ -x "$prefix/bin/brew" ]]; then
+            eval "$("$prefix/bin/brew" shellenv)"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Names as one line: "a, b, c".
+_join_lines() { paste -sd, - <<<"${1%$'\n'}" | sed 's/,/, /g'; }
+
+# Runs every installer (or those matching a glob). A machine may be blank, set
+# up already, or half set up by something else, so each installer's check() asks
+# whether the result is there, whoever made it, and install() only adds what is
+# missing. One that fails does not stop the others; the summary lists it.
 run_installers() {
     local glob="${1:-*.sh}"
     local dir="$DOTFILES/scripts/installers"
@@ -107,9 +169,10 @@ run_installers() {
         return 0
     fi
 
-    local platform
+    local platform installer name dependency missing rc saved_trap interrupted
+    local present=0 added="" needs_you="" failed=""
     platform="$(uname -s)"
-    local count=0 total=0
+    local total=0
     for installer in "$dir/"$glob; do
         [[ -f "$installer" ]] && total=$((total + 1))
     done
@@ -118,33 +181,71 @@ run_installers() {
         [[ -f "$installer" ]] || continue
         unset DESCRIPTION PLATFORMS REQUIRED_COMMANDS check install 2>/dev/null || true
         source "$installer"
-        progress_step "${DESCRIPTION:-$(basename "$installer")}"
+        name="${DESCRIPTION:-$(basename "$installer")}"
+        progress_step "$name"
         if [[ -n "${PLATFORMS:-}" && " $PLATFORMS " != *" $platform "* ]]; then
-            info "Skipping ${DESCRIPTION:-$(basename "$installer")} on $platform"
+            info "Skipping $name on $platform"
             continue
         fi
-        local dependency missing=0
+        missing=""
         for dependency in ${REQUIRED_COMMANDS:-}; do
-            if ! command -v "$dependency" >/dev/null; then
-                warn "Skipping ${DESCRIPTION:-$(basename "$installer")}: install $dependency with your system package manager first"
-                missing=1
-            fi
+            command -v "$dependency" >/dev/null || missing="$missing $dependency"
         done
-        (( missing )) && continue
-        if declare -f check &>/dev/null && check; then
-            ok "${DESCRIPTION:-$(basename "$installer")} already installed"
-        elif declare -f install &>/dev/null; then
-            info "Installing ${DESCRIPTION:-$(basename "$installer")}..."
-            run install
-            ok "${DESCRIPTION:-$(basename "$installer")} installed"
-            count=$((count + 1))
-        else
-            warn "Installer $installer has no install() function, skipping"
+        if [[ -n "$missing" ]]; then
+            warn "Skipping $name: it needs$missing, not found here"
+            needs_you+="$name (needs$missing)"$'\n'
+            continue
         fi
+        if ! declare -f install &>/dev/null; then
+            warn "Installer $installer has no install() function, skipping"
+            continue
+        fi
+        if declare -f check &>/dev/null && check; then
+            ok "$name already installed"
+            present=$((present + 1))
+            continue
+        fi
+
+        info "Installing $name..."
+        if [[ "$DRY_RUN" == "1" ]]; then
+            dry "install"
+            added+="$name"$'\n'
+            continue
+        fi
+        # In a subshell with `set -e`, so a failing step ends this installer
+        # only. (Not in an `if` or `||`: bash ignores `set -e` inside those.)
+        # An install() that gives up without failing sets INSTALL_SKIPPED.
+        interrupted=0
+        saved_trap="$(trap -p INT)"
+        trap 'interrupted=1' INT
+        set +e
+        ( set -e; INSTALL_SKIPPED=0; install; (( INSTALL_SKIPPED == 0 )) || exit 75 )
+        rc=$?
+        set -e
+        trap - INT
+        eval "$saved_trap"
+        # Ctrl-C stops everything, unless the installer dealt with it (a login).
+        if (( interrupted && rc != 75 && rc != 0 )); then
+            kill -INT $$
+        fi
+        case "$rc" in
+            0)  ok "$name installed"; added+="$name"$'\n' ;;
+            75) needs_you+="$name"$'\n' ;;
+            *)  err "$name failed (exit $rc) — carrying on with the rest"; failed+="$name"$'\n' ;;
+        esac
     done
     progress_end
-    if (( count > 0 )); then
-        ok "Installed $count new component(s)"
+
+    echo ""
+    (( present == 0 )) || ok "Already set up: $present"
+    if [[ -n "$added" ]]; then
+        if [[ "$DRY_RUN" == "1" ]]; then info "Would add: $(_join_lines "$added")"
+        else ok "Added: $(_join_lines "$added")"; fi
+    fi
+    [[ -z "$needs_you" ]] || warn "Not done, see above: $(_join_lines "$needs_you")"
+    if [[ -n "$failed" ]]; then
+        err "Failed, see above: $(_join_lines "$failed")"
+        return 1
     fi
 }
 
@@ -672,7 +773,7 @@ configure_sleep_default() {
 # ────────────────────────────── dispatch ──────────────────────────────
 
 usage() {
-    echo "Usage: $0 {link|brew|apt|terminfo|unlink|install|freeze|deepfreeze|dock-freeze|sync-install|sync-uninstall|launchd-install|launchd-uninstall|tailscale-restart-install|tailscale-restart-uninstall|lid-awake-install|lid-awake-uninstall|sleep-default}"
+    echo "Usage: $0 {link|brew|apt|terminfo|unlink|install|freeze|deepfreeze|dock-freeze|sync-install|sync-uninstall|launchd-install|launchd-uninstall|tailscale-restart-install|tailscale-restart-uninstall|lid-awake-install|lid-awake-uninstall|sleep-default|login}"
     echo ""
     echo "  link                Bootstrap ~/.zshrc source line"
     echo "  brew                Install Homebrew + Brewfile packages (macOS)"
@@ -691,6 +792,7 @@ usage() {
     echo "  tailscale-restart-uninstall  Remove that sudoers rule"
     echo "  lid-awake-install    Let lid-awake turn sleep off/on without a password (sudoers rule)"
     echo "  lid-awake-uninstall  Remove that sudoers rule"
+    echo "  login               Log in to GitHub and Cloudflare, if not logged in yet"
     echo "  sleep-default       Choose again whether this Mac sleeps normally or stays awake"
     echo ""
     echo "Environment:"
@@ -770,6 +872,11 @@ case "${1:-}" in
         ;;
     lid-awake-uninstall)
         uninstall_lid_awake
+        ;;
+    login)
+        rm -f "$LOGINS_DECLINED_FILE"
+        run_installers "02-gh-login.sh"
+        run_installers "19-cloudflare-cli.sh"
         ;;
     sleep-default)
         configure_sleep_default

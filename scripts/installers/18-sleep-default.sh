@@ -9,6 +9,7 @@ check() {
 }
 
 install() {
-    configure_sleep_default \
-        || warn "sleep default not set — re-run make install, or make sleep-default"
+    configure_sleep_default && return 0
+    INSTALL_SKIPPED=1
+    warn "sleep default not set — re-run make install, or make sleep-default"
 }

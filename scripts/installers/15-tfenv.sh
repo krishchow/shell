@@ -23,7 +23,7 @@ check() {
         grep -qE "^[* ]+${version//./\\.}( |$)" <<<"$installed" || return 1
     done
     [[ ! -f "$DOTFILES/.terraform-version" ]] \
-        || [[ "$(_tfenv_global)" == "$(cat "$DOTFILES/.terraform-version")" ]]
+        || [[ -n "$(_tfenv_global)" ]]   # one chosen on this machine is not ours to change
 }
 
 install() {
@@ -31,7 +31,7 @@ install() {
     for version in $(_tfenv_wanted); do
         tfenv install "$version"   # no-op when already installed
     done
-    if [[ -f "$DOTFILES/.terraform-version" ]]; then
+    if [[ -f "$DOTFILES/.terraform-version" && -z "$(_tfenv_global)" ]]; then
         tfenv use "$(cat "$DOTFILES/.terraform-version")"
     fi
 }
