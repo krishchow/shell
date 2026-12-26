@@ -33,7 +33,7 @@ done
 unset _libpq_bin
 
 # Google Cloud SDK
-export PATH="/opt/homebrew/share/google-cloud-sdk/bin:$PATH"
+[[ $OSTYPE == darwin* ]] && export PATH="/opt/homebrew/share/google-cloud-sdk/bin:$PATH"
 
 # Maestro
 export PATH="$PATH:$HOME/.maestro/bin"
@@ -50,5 +50,5 @@ export PATH="$PATH:$DOTFILES/scripts"
 export PATH="/usr/local/bin:$PATH"
 
 # --- deepfreeze: migrated from /Users/krish/.zshrc on 2026-12-25 ---
-export PATH="/opt/homebrew/bin:$PATH"
+[[ $OSTYPE == darwin* ]] && export PATH="/opt/homebrew/bin:$PATH"
 export ASC_PRIVATE_KEY_PATH="$HOME/.appstoreconnect/private_keys/AuthKey_PL9FD94X94.p8"

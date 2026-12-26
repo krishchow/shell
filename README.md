@@ -39,7 +39,32 @@ make dry-run
 | Change the default `.gitignore` for new repos | edit `git/gitignore.default` |
 | Add a hook before/after a command | drop an executable in `hooks/<command>/<before\|after>[-<subcommand>]/` |
 | Restart tailscaled now | `tailscale-restart` |
+| Keep the Mac awake, lid closed, while a command runs | `lid-awake run -- <command>` |
+| Turn that on, off, or check it | `lid-awake on`, `lid-awake off`, `lid-awake status` |
+| Let `lid-awake` work without a password | `make lid-awake-install` |
+| Log in to GitHub and Cloudflare (`make install` offers this once) | `make login` |
+| Choose again how this Mac sleeps by default (`make install` asks once) | `make sleep-default` |
 | Add a new dependency | See `make help` or `.agents/skills/add-installer/SKILL.md` |
+
+## Names for your machines
+
+- **On the same network:** `<hostname>.local`, through mDNS. Macs have it built
+  in; the Aptfile adds it to Linux (`avahi-daemon`, `libnss-mdns`).
+- **Anywhere on your tailnet:** `<hostname>`, through Tailscale's MagicDNS, after
+  `sudo tailscale up`. mDNS does not cross a tailnet.
+- **On your own domain:** `<hostname>.<your domain>`, through public Cloudflare
+  records that `tailnet-dns` keeps in step with the tailnet. Try `tailnet-dns plan`,
+  then `tailnet-dns install` on one always-on machine. Settings are described at
+  the top of `scripts/tailnet-dns`.
+
+To accept ssh over the tailnet on a Mac or Linux machine, run `sudo tailscale up
+--ssh` when joining, or `sudo tailscale set --ssh` later. Access follows your
+tailnet's ssh rules, with no keys to copy, and a Mac does not need the Remote
+Login setting. On a Mac it needs the Homebrew `tailscale`, not the Tailscale app.
+
+Both use the machine's hostname. To pick a readable one:
+`sudo hostnamectl set-hostname <name>` (on a Mac, System Settings › General ›
+Sharing › Local hostname).
 
 ## Tailscale sessions
 
@@ -68,10 +93,14 @@ cd ~/projects/shell
 make terminfo
 ```
 
-On Linux, `make install` skips Homebrew and the Brewfile (including casks)
-automatically. It still links Zsh configuration and runs the other installers.
-Steps needing `pyenv` or `git-lfs` skip with a message if those commands are
-missing; install those tools with your system package manager and rerun setup.
+On Debian and Ubuntu, `make install` installs the packages in `Aptfile` with
+`sudo apt-get` instead of using Homebrew, then Tailscale from its own apt
+repository. `make apt` does just that part. On a bare machine, `sudo apt install
+git` to clone this repo, then run `bash scripts/bootstrap.sh install`. Run
+`chsh -s /usr/bin/zsh` once to make zsh the login shell.
+
+Not in Debian, so not installed: `actionlint`, `packer`, `pnpm`, `tfenv`, `uv`
+and the Brewfile's other extras. Steps that need a missing tool skip with a message.
 Both targets support `DRY_RUN=1`.
 If `make` is not installed, use `bash scripts/bootstrap.sh install` for full
 setup, or `bash scripts/bootstrap.sh terminfo` for just terminal support.

@@ -28,6 +28,8 @@ typeset -gaU _HOOKED_COMMANDS
   for cmddir in $DOTFILES/hooks/*(N/); do
     cmd=${cmddir:t}
     [[ $cmd == [[:alnum:]_.+-]## ]] || continue
+    # Not on this machine (brew on Linux, say): nothing to wrap.
+    (( $+commands[$cmd] )) || continue
     # Leave a function somebody else defined alone (re-sourcing replaces our own).
     (( $+functions[$cmd] && ! ${_HOOKED_COMMANDS[(I)$cmd]} )) && continue
 

@@ -6,7 +6,7 @@ DRY_RUN   ?= 0
 export DOTFILES
 export DRY_RUN
 
-.PHONY: install link brew terminfo unlink freeze deepfreeze dock-freeze sync-install sync-uninstall launchd-install launchd-uninstall tailscale-restart-install tailscale-restart-uninstall dry-run help
+.PHONY: install link brew apt terminfo unlink freeze deepfreeze dock-freeze sync-install sync-uninstall launchd-install launchd-uninstall tailscale-restart-install tailscale-restart-uninstall lid-awake-install lid-awake-uninstall sleep-default login dry-run help
 
 install:
 	@DOTFILES="$(DOTFILES)" DRY_RUN="$(DRY_RUN)" $(DOTFILES_DIR)scripts/bootstrap.sh install
@@ -17,6 +17,9 @@ link:
 
 brew:
 	@DOTFILES="$(DOTFILES)" DRY_RUN="$(DRY_RUN)" $(DOTFILES_DIR)scripts/bootstrap.sh brew
+
+apt:
+	@DOTFILES="$(DOTFILES)" DRY_RUN="$(DRY_RUN)" $(DOTFILES_DIR)scripts/bootstrap.sh apt
 
 terminfo:
 	@DOTFILES="$(DOTFILES)" DRY_RUN="$(DRY_RUN)" $(DOTFILES_DIR)scripts/bootstrap.sh terminfo
@@ -51,13 +54,26 @@ tailscale-restart-install:
 tailscale-restart-uninstall:
 	@DOTFILES="$(DOTFILES)" DRY_RUN="$(DRY_RUN)" $(DOTFILES_DIR)scripts/bootstrap.sh tailscale-restart-uninstall
 
+lid-awake-install:
+	@DOTFILES="$(DOTFILES)" DRY_RUN="$(DRY_RUN)" $(DOTFILES_DIR)scripts/bootstrap.sh lid-awake-install
+
+lid-awake-uninstall:
+	@DOTFILES="$(DOTFILES)" DRY_RUN="$(DRY_RUN)" $(DOTFILES_DIR)scripts/bootstrap.sh lid-awake-uninstall
+
+login:
+	@DOTFILES="$(DOTFILES)" DRY_RUN="$(DRY_RUN)" $(DOTFILES_DIR)scripts/bootstrap.sh login
+
+sleep-default:
+	@DOTFILES="$(DOTFILES)" DRY_RUN="$(DRY_RUN)" $(DOTFILES_DIR)scripts/bootstrap.sh sleep-default
+
 dry-run:
 	@$(MAKE) install DRY_RUN=1
 
 help:
 	@echo "make install       Full setup: link + all installers"
 	@echo "make link          Bootstrap ~/.zshrc source line"
-	@echo "make brew          Install Homebrew + Brewfile packages"
+	@echo "make brew          Install Homebrew + Brewfile packages (macOS)"
+	@echo "make apt           Install Aptfile packages + Tailscale (Debian/Ubuntu)"
 	@echo "make terminfo      Install Ghostty terminal definition (macOS/Linux)"
 	@echo "make unlink        Remove source line from ~/.zshrc"
 	@echo "make freeze        Snapshot installed brew packages into Brewfile"
@@ -69,6 +85,10 @@ help:
 	@echo "make launchd-uninstall Uninstall custom launchd agents captured under launchd/"
 	@echo "make tailscale-restart-install   Allow restarting a stale tailscaled without a password (sudo)"
 	@echo "make tailscale-restart-uninstall Remove that sudoers rule"
+	@echo "make lid-awake-install   Let lid-awake turn sleep off/on without a password (sudo)"
+	@echo "make lid-awake-uninstall Remove that sudoers rule"
+	@echo "make login         Log in to GitHub and Cloudflare, if not logged in yet"
+	@echo "make sleep-default Choose again whether this Mac sleeps normally or stays awake"
 	@echo "make dry-run       Preview what install would do"
 	@echo ""
 	@echo "Targets support DRY_RUN=1:  make link DRY_RUN=1"
