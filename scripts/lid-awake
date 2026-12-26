@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# lid-awake on               keep this Mac awake, even with the lid closed
+# lid-awake off              let it sleep normally again
+# lid-awake status           show the setting, and any caffeinate holding it awake
+# lid-awake run -- <cmd>     stay awake while <cmd> runs, then let it sleep again
+#
+# This is `pmset -a disablesleep 1|0`. Unlike caffeinate it also covers closing
+# the lid, but it is a system-wide setting that stays on until something turns
+# it off, and a closed laptop in a bag gets hot and drains. Prefer `run`.
+#
+# `run` returns the command's exit code. If sleep was already disabled with
+# `on`, run leaves it disabled; when several runs overlap, the last one to
+# finish turns it off. A run killed with SIGKILL can't clean up: `status` says
+# so, and `off` fixes it.
+#
+# Changing the setting takes root. `make lid-awake-install` adds a sudoers rule
+# for exactly these two pmset commands so it never asks for a password. Without
+# it, `run` may ask again when the command ends, and the Mac stays awake until
+# that is answered.
+
+set -u
+
+PMSET=/usr/bin/pmset
+SUDOERS=/etc/sudoers.d/dotfiles-lid-awake
+state_dir="${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles/lid-awake"
+owned="$state_dir/owned"   # exists while the setting was turned on by a run
+
+say() { echo "lid-awake: $*" >&2; }
+
+usage() {
+    echo "usage: lid-awake {on | off | status | run -- <command> [args...]}" >&2
+    exit 64
+}
+
+is_on() { "$PMSET" -g | awk '$1 == "SleepDisabled" { v = $2 } END { exit v != 1 }'; }
+
+# set_sleep_disabled 0|1, checking that it took effect.
+set_sleep_disabled() {
+    if ! sudo -n "$PMSET" -a disablesleep "$1" >/dev/null 2>&1; then
+        if ! { : </dev/tty; } 2>/dev/null; then
+            say "needs sudo and there is no terminal to ask on; run \`make lid-awake-install\` in the dotfiles repo once"
+            return 1
+        fi
+        sudo -p "lid-awake: password for %u to run pmset -a disablesleep $1: " \
+            "$PMSET" -a disablesleep "$1" || return 1
+    fi
+    if is_on; then [[ "$1" == 1 ]]; else [[ "$1" == 0 ]]; fi ||
+        { say "pmset ran but the setting did not change"; return 1; }
+}
+
+# PIDs of runs still going. Checks the command too, as PIDs get reused.
+live_runs() {
+    local file pid
+    for file in "$state_dir"/run.*; do
+        [[ -e "$file" ]] || continue
+        pid="${file##*.}"
+        if ps -ww -o args= -p "$pid" 2>/dev/null | grep -q 'lid-awake run'; then
+            echo "$pid"
+        else
+            rm -f "$file"
+        fi
+    done
+}
+
+cmd_on() {
+    is_on || set_sleep_disabled 1 || return 1
+    rm -f "$owned"   # asked for explicitly: a run ending must not undo it
+    say "on. This Mac will not sleep, lid closed included, until \`lid-awake off\`"
+}
+
+cmd_off() {
+    ! is_on || set_sleep_disabled 0 || return 1
+    rm -f "$owned"
+    say "off. This Mac sleeps normally"
+}
+
+cmd_status() {
+    local runs caffeinates
+    runs="$(live_runs | paste -sd' ' -)"
+    if is_on; then
+        echo "on: sleep is disabled, lid closed included"
+        if [[ -n "$runs" ]]; then
+            echo "  lid-awake run in progress: pid $runs"
+        elif [[ -e "$owned" ]]; then
+            echo "  left on by a run that was killed; \`lid-awake off\` turns it off"
+        fi
+    else
+        echo "off: this Mac sleeps normally"
+    fi
+
+    caffeinates="$(ps -axww -o pid=,ppid=,etime=,args= | awk '$4 ~ /(^|\/)caffeinate$/')"
+    [[ -n "$caffeinates" ]] || return 0
+    echo "caffeinate processes (these can stop idle sleep, not lid-close sleep):"
+    local pid ppid etime args parent
+    while read -r pid ppid etime args; do
+        parent="$(ps -o comm= -p "$ppid" 2>/dev/null)"
+        echo "  pid $pid, up $etime, started by ${parent:-?} ($ppid): $args"
+    done <<<"$caffeinates"
+}
+
+finish_run() {
+    rm -f "$state_dir/run.$$"
+    [[ -e "$owned" ]] || return 0
+    [[ -z "$(live_runs)" ]] || return 0
+    if ! is_on || set_sleep_disabled 0; then
+        rm -f "$owned"
+        say "done, this Mac sleeps normally again"
+    else
+        say "SLEEP IS STILL DISABLED. Run \`lid-awake off\`"
+    fi
+}
+
+cmd_run() {
+    [[ "${1:-}" == "--" ]] && shift
+    [[ $# -gt 0 ]] || usage
+
+    mkdir -p "$state_dir" || return 1
+    # Catch signals without ignoring them: the command still gets its default
+    # handling, and this shell lives on to restore the setting afterwards.
+    trap : INT TERM HUP
+    trap finish_run EXIT
+    : > "$state_dir/run.$$" || return 1
+
+    if ! is_on; then
+        : > "$owned"
+        set_sleep_disabled 1 || { say "sleep not disabled, so not running: $*"; return 1; }
+        [[ -e "$SUDOERS" ]] ||
+            say "no sudoers rule: this may ask for your password again when the command ends"
+    fi
+    "$@"
+}
+
+[[ "$(uname -s)" == Darwin ]] || { say "macOS only"; exit 1; }
+
+case "${1:-}" in
+    on|off|status) [[ $# -eq 1 ]] || usage; "cmd_$1" ;;
+    run) shift; cmd_run "$@" ;;
+    *) usage ;;
+esac

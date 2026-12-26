@@ -39,6 +39,10 @@ make dry-run
 | Change the default `.gitignore` for new repos | edit `git/gitignore.default` |
 | Add a hook before/after a command | drop an executable in `hooks/<command>/<before\|after>[-<subcommand>]/` |
 | Restart tailscaled now | `tailscale-restart` |
+| Keep the Mac awake, lid closed, while a command runs | `lid-awake run -- <command>` |
+| Turn that on, off, or check it | `lid-awake on`, `lid-awake off`, `lid-awake status` |
+| Let `lid-awake` work without a password | `make lid-awake-install` |
+| Choose again how this Mac sleeps by default (`make install` asks once) | `make sleep-default` |
 | Add a new dependency | See `make help` or `.agents/skills/add-installer/SKILL.md` |
 
 ## Tailscale sessions

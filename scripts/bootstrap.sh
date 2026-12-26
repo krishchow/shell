@@ -558,10 +558,117 @@ uninstall_tailscale_restart() {
     ok "Removed $TAILSCALE_SUDOERS"
 }
 
+# ────────────────────────────── lid-awake rule ──────────────────────────────
+
+# scripts/lid-awake turns system sleep off and on, which takes root. Opt-in, not
+# part of make install: without the rule lid-awake just asks for the password.
+LID_AWAKE_SUDOERS="/etc/sudoers.d/dotfiles-lid-awake"
+
+install_lid_awake() {
+    info "Installing the lid-awake sudoers rule..."
+
+    local pmset="/usr/bin/pmset -a disablesleep"
+    local rule
+    rule="$(id -un) ALL=(root) NOPASSWD: $pmset 0, $pmset 1"
+
+    if [[ "$DRY_RUN" == "1" ]]; then
+        dry "write '$rule' to $LID_AWAKE_SUDOERS (root:wheel 0440, checked with visudo)"
+        return 0
+    fi
+
+    local tmpfile
+    tmpfile="$(mktemp)"
+    {
+        echo "# Managed by $DOTFILES (make lid-awake-install)."
+        echo "# Lets scripts/lid-awake turn system sleep off and on without a password."
+        echo "$rule"
+    } > "$tmpfile"
+
+    # A sudoers file with a syntax error locks sudo out entirely: check first.
+    if ! visudo -cf "$tmpfile" >/dev/null; then
+        rm -f "$tmpfile"
+        err "Generated sudoers rule failed visudo's check — nothing installed"
+        return 1
+    fi
+
+    if ! sudo_for "lid-awake: turning system sleep off or on takes root. This writes one sudoers file that lets $(id -un) run 'pmset -a disablesleep 0' and 'pmset -a disablesleep 1' without a password, so 'lid-awake run' can always turn sleep back on. It grants nothing else." \
+            install -m 0440 -o root -g wheel "$tmpfile" "$LID_AWAKE_SUDOERS"; then
+        rm -f "$tmpfile"
+        warn "Skipped: $LID_AWAKE_SUDOERS was not written"
+        return 1
+    fi
+    rm -f "$tmpfile"
+    ok "Installed $LID_AWAKE_SUDOERS — lid-awake no longer asks for a password"
+}
+
+uninstall_lid_awake() {
+    info "Removing the lid-awake sudoers rule..."
+
+    if [[ ! -e "$LID_AWAKE_SUDOERS" ]]; then
+        ok "Sudoers rule not installed"
+        return 0
+    fi
+
+    run sudo_for "Removes the sudoers file that lets $(id -un) turn system sleep off and on without a password." rm -f "$LID_AWAKE_SUDOERS"
+    [[ "$DRY_RUN" == "1" ]] || ok "Removed $LID_AWAKE_SUDOERS"
+}
+
+# ────────────────────────────── sleep default ──────────────────────────────
+
+# Records that this Mac's owner has chosen, and what. Per machine, so not tracked.
+SLEEP_DEFAULT_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/sleep-default"
+
+configure_sleep_default() {
+    if [[ "$DRY_RUN" == "1" ]]; then
+        dry "ask whether this Mac sleeps normally or stays awake with the lid closed"
+        return 0
+    fi
+
+    local current=normal answer choice value
+    grep -qE 'SleepDisabled[[:space:]]+1' <<<"$(/usr/bin/pmset -g)" && current=awake
+
+    if ! { : </dev/tty; } 2>/dev/null; then
+        info "No terminal to ask on: sleep setting left as it is ($current)"
+        return 1
+    fi
+    {
+        echo ""
+        echo "💤 How should this Mac sleep by default?"
+        echo "     1) normal  sleeps when idle or when the lid closes"
+        echo "     2) awake   never sleeps, even with the lid closed (hot and"
+        echo "                draining in a bag; best for a Mac used as a server)"
+        echo "   For one-off jobs, choose normal and use: lid-awake run -- <command>"
+    } >/dev/tty
+    while :; do
+        printf '   1, 2, or Enter to keep the current setting (%s): ' "$current" >/dev/tty
+        read -r answer </dev/tty || return 1
+        case "$answer" in
+            "") choice="$current" ;;
+            1|normal) choice=normal ;;
+            2|awake) choice=awake ;;
+            *) continue ;;
+        esac
+        break
+    done
+
+    if [[ "$choice" != "$current" ]]; then
+        value=0; [[ "$choice" == awake ]] && value=1
+        sudo_for "Sleep default: this is a system-wide power setting, so changing it takes root." \
+            /usr/bin/pmset -a disablesleep "$value" || return 1
+    fi
+    # Already set by now: this checks it, and clears lid-awake's own bookkeeping.
+    if [[ "$choice" == awake ]]; then
+        "$DOTFILES/scripts/lid-awake" on || return 1
+    else
+        "$DOTFILES/scripts/lid-awake" off || return 1
+    fi
+    mkdir -p "$(dirname "$SLEEP_DEFAULT_FILE")" && echo "$choice" > "$SLEEP_DEFAULT_FILE"
+}
+
 # ────────────────────────────── dispatch ──────────────────────────────
 
 usage() {
-    echo "Usage: $0 {link|brew|terminfo|unlink|install|freeze|deepfreeze|dock-freeze|sync-install|sync-uninstall|launchd-install|launchd-uninstall|tailscale-restart-install|tailscale-restart-uninstall}"
+    echo "Usage: $0 {link|brew|terminfo|unlink|install|freeze|deepfreeze|dock-freeze|sync-install|sync-uninstall|launchd-install|launchd-uninstall|tailscale-restart-install|tailscale-restart-uninstall|lid-awake-install|lid-awake-uninstall|sleep-default}"
     echo ""
     echo "  link                Bootstrap ~/.zshrc source line"
     echo "  brew                Install Homebrew + Brewfile packages"
@@ -577,6 +684,9 @@ usage() {
     echo "  launchd-uninstall   Uninstall custom launchd agents captured under launchd/"
     echo "  tailscale-restart-install    Allow restarting a stale tailscaled without a password (sudoers rule)"
     echo "  tailscale-restart-uninstall  Remove that sudoers rule"
+    echo "  lid-awake-install    Let lid-awake turn sleep off/on without a password (sudoers rule)"
+    echo "  lid-awake-uninstall  Remove that sudoers rule"
+    echo "  sleep-default       Choose again whether this Mac sleeps normally or stays awake"
     echo ""
     echo "Environment:"
     echo "  DRY_RUN=1  Preview without making changes"
@@ -634,6 +744,15 @@ case "${1:-}" in
         ;;
     tailscale-restart-uninstall)
         uninstall_tailscale_restart
+        ;;
+    lid-awake-install)
+        install_lid_awake
+        ;;
+    lid-awake-uninstall)
+        uninstall_lid_awake
+        ;;
+    sleep-default)
+        configure_sleep_default
         ;;
     *)
         usage
