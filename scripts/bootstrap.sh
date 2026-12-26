@@ -90,7 +90,9 @@ unlink_zshrc() {
         return 0
     fi
 
-    grep -Fv "$SOURCE_LINE" "$ZSHRC" > "$ZSHRC.tmp" && mv "$ZSHRC.tmp" "$ZSHRC"
+    # grep exits 1 when nothing is left, i.e. the source line was the only line.
+    { grep -Fv "$SOURCE_LINE" "$ZSHRC" || [[ $? -eq 1 ]]; } > "$ZSHRC.tmp"
+    mv "$ZSHRC.tmp" "$ZSHRC"
     ok "Removed source line from ~/.zshrc"
 }
 
@@ -692,6 +694,17 @@ usage() {
     echo "  DRY_RUN=1  Preview without making changes"
     exit 1
 }
+
+# These drive launchd, pmset, the Dock or the Mac's Homebrew. Freezing on Linux
+# would also overwrite the Mac's tracked Brewfile.
+case "${1:-}" in
+    freeze|deepfreeze|dock-freeze|sync-*|launchd-*|tailscale-restart-*|lid-awake-*|sleep-default)
+        if [[ "$(uname -s)" != Darwin ]]; then
+            err "$1 is macOS only"
+            exit 1
+        fi
+        ;;
+esac
 
 case "${1:-}" in
     link)

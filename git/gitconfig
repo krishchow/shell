@@ -1,5 +1,6 @@
 [core]
-	editor = nvim
+	# nvim where it is installed, else whatever this machine has (a bare Linux box).
+	editor = "f() { for e in nvim vim vi nano; do command -v $e >/dev/null && exec $e \"$@\"; done; echo 'no editor found' >&2; return 1; }; f"
 [init]
 	defaultBranch = main
 [push]

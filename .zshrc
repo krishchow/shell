@@ -15,4 +15,4 @@ source "$DOTFILES/.tailscale-session.zsh"
 source "$DOTFILES/.hooks.zsh"
 
 # direnv goes last so its prompt hook runs after everything above.
-command -v direnv >/dev/null && eval "$(direnv hook zsh)"
+if command -v direnv >/dev/null; then eval "$(direnv hook zsh)"; fi
