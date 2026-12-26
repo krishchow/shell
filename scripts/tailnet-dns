@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# tailnet-dns plan        show what sync would change, and change nothing
+# tailnet-dns sync        make the DNS records match the tailnet
+# tailnet-dns install     run sync every 10 minutes on this machine
+# tailnet-dns uninstall   stop doing that
+#
+# Gives every Mac and Linux machine on your tailnet a name on your own domain:
+# <machine>.<zone> → its Tailscale IP, as a public Cloudflare DNS record.
+# Tailscale's MagicDNS only offers names under ts.net. With public records no
+# other machine needs any setup. Anyone can look the names up, but the addresses
+# only answer inside the tailnet. Run it on one always-on machine.
+#
+# Settings come from the environment, or from secrets/.env:
+#   TAILNET_DNS_ZONE       the domain, e.g. example.com
+#   CLOUDFLARE_DNS_TOKEN   an API token for that one zone: Zone → DNS → Edit, and
+#                          Zone → Zone → Read (or leave the second out and set
+#                          CLOUDFLARE_ZONE_ID, shown on the zone's overview page)
+#
+# It only touches records it made itself, which carry a comment naming the
+# tailnet. A name that already has another record is left alone, and switching
+# Tailscale to a different tailnet does not remove this one's records.
+
+set -euo pipefail
+
+dotfiles="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+self="$dotfiles/scripts/tailnet-dns"
+api="${CLOUDFLARE_API:-https://api.cloudflare.com/client/v4}"
+label=com.dotfiles.tailnet-dns
+plist="$HOME/Library/LaunchAgents/$label.plist"
+units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+
+die() { echo "tailnet-dns: $*" >&2; exit 1; }
+
+load_settings() {
+    if [[ -z "${CLOUDFLARE_DNS_TOKEN:-}" || -z "${TAILNET_DNS_ZONE:-}" ]] && [[ -f "$dotfiles/secrets/.env" ]]; then
+        DOTFILES="$dotfiles" "$dotfiles/scripts/generate-secrets-env.sh"
+        # shellcheck disable=SC1091
+        set +u; . "$dotfiles/secrets/secrets.sh"; set -u
+    fi
+    [[ -n "${TAILNET_DNS_ZONE:-}" ]] || die "set TAILNET_DNS_ZONE in secrets/.env"
+    [[ -n "${CLOUDFLARE_DNS_TOKEN:-}" ]] || die "set CLOUDFLARE_DNS_TOKEN in secrets/.env"
+    command -v jq >/dev/null || die "needs jq"
+    command -v tailscale >/dev/null || die "needs tailscale"
+}
+
+# cf <method> <path> [json body]: prints the response, fails unless it succeeded.
+# The token goes in through a file descriptor, so it never shows up in ps.
+cf() {
+    local reply
+    reply="$(curl -sS --max-time 30 -X "$1" -H 'Content-Type: application/json' \
+        --config <(printf 'header = "Authorization: Bearer %s"\n' "$CLOUDFLARE_DNS_TOKEN") \
+        ${3:+--data "$3"} "$api$2")" || die "could not reach Cloudflare"
+    if [[ "$(jq -r '.success' <<<"$reply" 2>/dev/null)" != true ]]; then
+        die "Cloudflare refused $1 ${2%%\?*}: $(jq -r '[.errors[]?.message] | join("; ")' <<<"$reply" 2>/dev/null)"
+    fi
+    printf '%s' "$reply"
+}
+
+sync() {
+    local apply="$1" status suffix comment wanted zone_id reply existing changes
+    status="$(tailscale status --json)" || die "tailscale is not answering"
+    [[ "$(jq -r .BackendState <<<"$status")" == Running ]] || die "tailscale is not connected"
+    suffix="$(jq -r '.MagicDNSSuffix // empty' <<<"$status")"
+    [[ -n "$suffix" ]] || die "this tailnet has no MagicDNS name"
+    comment="managed by tailnet-dns ($suffix)"
+
+    # Machines of this tailnet only: not shared-in ones, nor phones and tablets.
+    wanted="$(jq -c --arg suffix ".$suffix" --arg zone "$TAILNET_DNS_ZONE" '
+        [.Self, (.Peer // {} | .[])]
+        | map(select(.OS == "macOS" or .OS == "linux"))
+        | map({dns: (.DNSName | rtrimstr(".")), ip: (.TailscaleIPs // [] | map(select(contains("."))) | first)})
+        | map(select(.ip and (.dns | endswith($suffix))))
+        | map({key: ((.dns | rtrimstr($suffix)) + "." + $zone), value: .ip}) | from_entries' <<<"$status")"
+    [[ "$wanted" != '{}' ]] || die "found no machines on the tailnet; changing nothing"
+
+    zone_id="${CLOUDFLARE_ZONE_ID:-}"
+    if [[ -z "$zone_id" ]]; then
+        reply="$(cf GET "/zones?name=$TAILNET_DNS_ZONE")"
+        zone_id="$(jq -r '.result[0].id // empty' <<<"$reply")"
+        [[ -n "$zone_id" ]] || die "the token cannot see $TAILNET_DNS_ZONE: give it Zone → Zone → Read, or set CLOUDFLARE_ZONE_ID"
+    fi
+    reply="$(cf GET "/zones/$zone_id/dns_records?per_page=1000")"
+    [[ "$(jq -r '.result_info.total_pages // 1' <<<"$reply")" -le 1 ]] || die "more than 1000 records in $TAILNET_DNS_ZONE; not supported"
+    existing="$(jq -c '[.result[] | select(.type == "A" or .type == "AAAA" or .type == "CNAME")]' <<<"$reply")"
+
+    # One line per change: action, record id, name, ip.
+    changes="$(jq -rn --argjson want "$wanted" --argjson have "$existing" --arg comment "$comment" '
+        ($have | map(select(.comment == $comment and .type == "A"))) as $mine
+        | ($have - $mine | map(.name)) as $taken
+        | ($want | to_entries[]
+            | . as $w | ($mine | map(select(.name == $w.key)) | first) as $r
+            | if $r then (if $r.content == $w.value then empty else ["update", $r.id, $w.key, $w.value] end)
+              elif ($taken | index($w.key)) then ["skip", "-", $w.key, $w.value]
+              else ["add", "-", $w.key, $w.value] end),
+          ($mine[] | select($want[.name] == null) | ["remove", .id, .name, .content])
+        | @tsv')"
+
+    local action id name ip body changed=0
+    while IFS=$'\t' read -r action id name ip; do
+        [[ -n "$action" ]] || continue
+        if [[ "$action" == skip ]]; then
+            echo "skip    $name (it has a record tailnet-dns did not make)"
+            continue
+        fi
+        changed=$((changed + 1))
+        printf '%-7s %s → %s\n' "$action" "$name" "$ip"
+        [[ "$apply" == 1 ]] || continue
+        # Not proxied: Cloudflare cannot reach a tailnet address.
+        body="$(jq -cn --arg name "$name" --arg ip "$ip" --arg comment "$comment" \
+            '{type: "A", name: $name, content: $ip, ttl: 300, proxied: false, comment: $comment}')"
+        case "$action" in
+            add)    cf POST "/zones/$zone_id/dns_records" "$body" >/dev/null ;;
+            update) cf PUT "/zones/$zone_id/dns_records/$id" "$body" >/dev/null ;;
+            remove) cf DELETE "/zones/$zone_id/dns_records/$id" >/dev/null ;;
+        esac
+    done <<<"$changes"
+    if (( changed == 0 )); then echo "up to date: $(jq length <<<"$wanted") machine(s) on $TAILNET_DNS_ZONE"
+    elif [[ "$apply" == 1 ]]; then echo "$changed change(s) made"
+    else echo "$changed change(s) to make; run: tailnet-dns sync"; fi
+}
+
+install_timer() {
+    sync 1   # fail here, in view, and not later in a log
+    if [[ "$(uname -s)" == Darwin ]]; then
+        mkdir -p "$HOME/Library/LaunchAgents" "$HOME/logs"
+        launchctl unload "$plist" 2>/dev/null || true
+        cat > "$plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>$label</string>
+    <key>ProgramArguments</key><array><string>$self</string><string>sync</string></array>
+    <key>StartInterval</key><integer>600</integer>
+    <key>StandardOutPath</key><string>$HOME/logs/tailnet-dns.log</string>
+    <key>StandardErrorPath</key><string>$HOME/logs/tailnet-dns.log</string>
+    <key>EnvironmentVariables</key><dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string></dict>
+</dict>
+</plist>
+PLIST
+        launchctl load "$plist"
+        echo "installed: runs every 10 minutes, logs to ~/logs/tailnet-dns.log"
+    else
+        mkdir -p "$units"
+        printf '[Unit]\nDescription=Sync tailnet machines to DNS\n\n[Service]\nType=oneshot\nExecStart="%s" sync\n' "$self" \
+            > "$units/tailnet-dns.service"
+        printf '[Unit]\nDescription=Sync tailnet machines to DNS\n\n[Timer]\nOnActiveSec=10min\nOnUnitActiveSec=10min\n\n[Install]\nWantedBy=timers.target\n' \
+            > "$units/tailnet-dns.timer"
+        systemctl --user daemon-reload
+        systemctl --user enable --now tailnet-dns.timer
+        # Without lingering, user timers only run while the user is logged in.
+        if [[ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" != yes ]]; then
+            echo "sudo is needed once so this keeps running while you are logged out:"
+            sudo loginctl enable-linger "$(id -un)" || echo "skipped: it only runs while you are logged in" >&2
+        fi
+        echo "installed: runs every 10 minutes, see: journalctl --user -u tailnet-dns"
+    fi
+}
+
+uninstall_timer() {
+    if [[ "$(uname -s)" == Darwin ]]; then
+        launchctl unload "$plist" 2>/dev/null || true
+        rm -f "$plist"
+    else
+        systemctl --user disable --now tailnet-dns.timer 2>/dev/null || true
+        rm -f "$units/tailnet-dns.service" "$units/tailnet-dns.timer"
+        systemctl --user daemon-reload
+    fi
+    echo "uninstalled; the DNS records are still there"
+}
+
+case "${1:-}" in
+    plan)      load_settings; sync 0 ;;
+    sync)      load_settings; sync 1 ;;
+    install)   load_settings; install_timer ;;
+    uninstall) uninstall_timer ;;
+    *) echo "usage: tailnet-dns {plan | sync | install | uninstall}" >&2; exit 64 ;;
+esac
