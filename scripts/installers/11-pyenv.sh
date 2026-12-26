@@ -10,6 +10,7 @@ check() {
 install() {
     local version
     version="$(cat "$DOTFILES/.python-version")"
-    pyenv install --skip-existing "$version"
-    pyenv global "$version"
+    # On Linux this compiles Python, which needs a compiler and headers.
+    pyenv install --skip-existing "$version" && pyenv global "$version" \
+        || warn "Python $version not installed with pyenv — skipping"
 }

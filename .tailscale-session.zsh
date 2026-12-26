@@ -29,6 +29,13 @@ _tailscale_session() {
     return $?
   fi
 
+  # On Linux, listing profiles takes root or operator rights. Without them there
+  # is nothing to pick from: run the command as is.
+  if [[ $OSTYPE != darwin* ]] && ! command tailscale switch --list --json &>/dev/null; then
+    "$runner" tailscale "$@"
+    return $?
+  fi
+
   profiles=$("$runner" tailscale switch --list --json) || return $?
   local entries
   entries=$(jq -r '.[] | [.id, .selected, ([.tailnet, .account, .nickname]

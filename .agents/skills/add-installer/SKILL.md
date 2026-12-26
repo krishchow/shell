@@ -69,7 +69,7 @@ When asked to add a new dependency:
 
 ## When NOT to Add a New Installer
 
-- **It's a brew formula/cask** → add to `Brewfile` instead.
+- **It's a brew formula/cask** → add to `Brewfile` instead, and to `Aptfile` if Debian packages it.
 - **It's a VS Code extension** → add to `Brewfile` under `vscode`.
 - **It's a macOS App Store app** → not automatable; mention in docs.
 - **It's a one-off script/config** → doesn't belong in the install pipeline.
