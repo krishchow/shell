@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# tailnet-dns plan        show what sync would change, and change nothing
-# tailnet-dns sync        make the DNS records match the tailnet
-# tailnet-dns install     run sync every 10 minutes on this machine
-# tailnet-dns uninstall   stop doing that
+# tailnet-dns plan [zone]      show what sync would change, and change nothing
+# tailnet-dns sync [zone]      make the DNS records match the tailnet
+# tailnet-dns install [zone]   run sync every 10 minutes on this machine
+# tailnet-dns uninstall        stop doing that
 #
 # Gives every Mac and Linux machine on your tailnet a name on your own domain:
 # <machine>.<zone> → its Tailscale IP, as a public Cloudflare DNS record.
@@ -10,11 +10,13 @@
 # other machine needs any setup. Anyone can look the names up, but the addresses
 # only answer inside the tailnet. Run it on one always-on machine.
 #
-# Settings come from the environment, or from secrets/.env:
-#   TAILNET_DNS_ZONE       the domain, e.g. example.com
-#   CLOUDFLARE_DNS_TOKEN   an API token for that one zone: Zone → DNS → Edit, and
-#                          Zone → Zone → Read (or leave the second out and set
-#                          CLOUDFLARE_ZONE_ID, shown on the zone's overview page)
+# The zone is your domain, e.g. example.com. sync and install remember it in
+# ~/.config/dotfiles/tailnet-dns-zone; TAILNET_DNS_ZONE overrides that.
+#
+# It uses the cf login that `make login` sets up. On a machine without one, put
+# an API token in CLOUDFLARE_DNS_TOKEN, in the environment or secrets/.env. It
+# needs, for that zone only: Zone → DNS → Edit, and Zone → Zone → Read (or leave
+# the second out and set CLOUDFLARE_ZONE_ID, shown on the zone's overview page).
 #
 # It only touches records it made itself, which carry a comment naming the
 # tailnet. A name that already has another record is left alone, and switching
@@ -28,24 +30,40 @@ api="${CLOUDFLARE_API:-https://api.cloudflare.com/client/v4}"
 label=com.dotfiles.tailnet-dns
 plist="$HOME/Library/LaunchAgents/$label.plist"
 units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+zone_file="${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/tailnet-dns-zone"
 
 die() { echo "tailnet-dns: $*" >&2; exit 1; }
 
+# Puts the cf CLI on PATH, together with the Node it was installed under: a
+# scheduled run does not have nvm's directories. Its `cloudflare` name is used
+# because Cloud Foundry has a `cf` too.
+find_cf() {
+    local bin
+    command -v cloudflare >/dev/null && return 0
+    for bin in "$HOME"/.nvm/versions/node/*/bin; do
+        if [[ -x "$bin/cloudflare" ]]; then PATH="$bin:$PATH"; return 0; fi
+    done
+    return 1
+}
+
 load_settings() {
-    if [[ -z "${CLOUDFLARE_DNS_TOKEN:-}" || -z "${TAILNET_DNS_ZONE:-}" ]] && [[ -f "$dotfiles/secrets/.env" ]]; then
+    local zone="${1:-}"
+    if [[ -z "${CLOUDFLARE_DNS_TOKEN:-}" && -f "$dotfiles/secrets/.env" ]]; then
         DOTFILES="$dotfiles" "$dotfiles/scripts/generate-secrets-env.sh"
         # shellcheck disable=SC1091
         set +u; . "$dotfiles/secrets/secrets.sh"; set -u
     fi
-    [[ -n "${TAILNET_DNS_ZONE:-}" ]] || die "set TAILNET_DNS_ZONE in secrets/.env"
-    [[ -n "${CLOUDFLARE_DNS_TOKEN:-}" ]] || die "set CLOUDFLARE_DNS_TOKEN in secrets/.env"
+    [[ -n "$zone" ]] || zone="${TAILNET_DNS_ZONE:-$(cat "$zone_file" 2>/dev/null || true)}"
+    [[ -n "$zone" ]] || die "which domain? Run: tailnet-dns $command <domain>"
+    TAILNET_DNS_ZONE="$zone"
     command -v jq >/dev/null || die "needs jq"
     command -v tailscale >/dev/null || die "needs tailscale"
+    [[ -n "${CLOUDFLARE_DNS_TOKEN:-}" ]] || find_cf || die "not logged in to Cloudflare: run make login, or set CLOUDFLARE_DNS_TOKEN"
 }
 
-# cf <method> <path> [json body]: prints the response, fails unless it succeeded.
+# api <method> <path> [json body]: prints the response, fails unless it succeeded.
 # The token goes in through a file descriptor, so it never shows up in ps.
-cf() {
+api() {
     local reply
     reply="$(curl -sS --max-time 30 -X "$1" -H 'Content-Type: application/json' \
         --config <(printf 'header = "Authorization: Bearer %s"\n' "$CLOUDFLARE_DNS_TOKEN") \
@@ -56,8 +74,33 @@ cf() {
     printf '%s' "$reply"
 }
 
+# The same four operations with the token or with the cf login. zone_id is
+# looked up once; cf takes the zone by name.
+zone_id="${CLOUDFLARE_ZONE_ID:-}"
+cf_records() { cloudflare dns records "$@" --quiet --zone "$TAILNET_DNS_ZONE" </dev/null || die "cf dns records $1 failed for $TAILNET_DNS_ZONE"; }
+
+records_list() {
+    local reply
+    # Checked here: bash drops `set -e` inside the $(...) this is called from.
+    if [[ -n "${CLOUDFLARE_DNS_TOKEN:-}" ]]; then
+        reply="$(api GET "/zones/$zone_id/dns_records?per_page=1000")" || return 1
+    else
+        reply="$(cf_records list --per-page 1000)" || return 1
+    fi
+    jq -c 'if type == "array" then . else .result end | if type == "array" then . else error("no list") end' <<<"$reply"
+}
+record_add() {
+    if [[ -n "${CLOUDFLARE_DNS_TOKEN:-}" ]]; then api POST "/zones/$zone_id/dns_records" "$1"; else cf_records create --body "$1"; fi
+}
+record_update() {
+    if [[ -n "${CLOUDFLARE_DNS_TOKEN:-}" ]]; then api PUT "/zones/$zone_id/dns_records/$1" "$2"; else cf_records update "$1" --body "$2"; fi
+}
+record_remove() {
+    if [[ -n "${CLOUDFLARE_DNS_TOKEN:-}" ]]; then api DELETE "/zones/$zone_id/dns_records/$1"; else cf_records delete "$1" --force; fi
+}
+
 sync() {
-    local apply="$1" status suffix comment wanted zone_id reply existing changes
+    local apply="$1" status suffix comment wanted reply existing changes
     status="$(tailscale status --json)" || die "tailscale is not answering"
     [[ "$(jq -r .BackendState <<<"$status")" == Running ]] || die "tailscale is not connected"
     suffix="$(jq -r '.MagicDNSSuffix // empty' <<<"$status")"
@@ -73,15 +116,14 @@ sync() {
         | map({key: ((.dns | rtrimstr($suffix)) + "." + $zone), value: .ip}) | from_entries' <<<"$status")"
     [[ "$wanted" != '{}' ]] || die "found no machines on the tailnet; changing nothing"
 
-    zone_id="${CLOUDFLARE_ZONE_ID:-}"
-    if [[ -z "$zone_id" ]]; then
-        reply="$(cf GET "/zones?name=$TAILNET_DNS_ZONE")"
+    if [[ -n "${CLOUDFLARE_DNS_TOKEN:-}" && -z "$zone_id" ]]; then
+        reply="$(api GET "/zones?name=$TAILNET_DNS_ZONE")"
         zone_id="$(jq -r '.result[0].id // empty' <<<"$reply")"
         [[ -n "$zone_id" ]] || die "the token cannot see $TAILNET_DNS_ZONE: give it Zone → Zone → Read, or set CLOUDFLARE_ZONE_ID"
     fi
-    reply="$(cf GET "/zones/$zone_id/dns_records?per_page=1000")"
-    [[ "$(jq -r '.result_info.total_pages // 1' <<<"$reply")" -le 1 ]] || die "more than 1000 records in $TAILNET_DNS_ZONE; not supported"
-    existing="$(jq -c '[.result[] | select(.type == "A" or .type == "AAAA" or .type == "CNAME")]' <<<"$reply")"
+    existing="$(records_list)" || die "could not list the records in $TAILNET_DNS_ZONE"
+    [[ "$(jq length <<<"$existing")" -lt 1000 ]] || die "1000 records or more in $TAILNET_DNS_ZONE; not supported"
+    existing="$(jq -c 'map(select(.type == "A" or .type == "AAAA" or .type == "CNAME"))' <<<"$existing")"
 
     # One line per change: action, record id, name, ip.
     changes="$(jq -rn --argjson want "$wanted" --argjson have "$existing" --arg comment "$comment" '
@@ -109,14 +151,15 @@ sync() {
         body="$(jq -cn --arg name "$name" --arg ip "$ip" --arg comment "$comment" \
             '{type: "A", name: $name, content: $ip, ttl: 300, proxied: false, comment: $comment}')"
         case "$action" in
-            add)    cf POST "/zones/$zone_id/dns_records" "$body" >/dev/null ;;
-            update) cf PUT "/zones/$zone_id/dns_records/$id" "$body" >/dev/null ;;
-            remove) cf DELETE "/zones/$zone_id/dns_records/$id" >/dev/null ;;
+            add)    record_add "$body" >/dev/null ;;
+            update) record_update "$id" "$body" >/dev/null ;;
+            remove) record_remove "$id" >/dev/null ;;
         esac
     done <<<"$changes"
+    [[ "$apply" == 0 ]] || { mkdir -p "$(dirname "$zone_file")" && echo "$TAILNET_DNS_ZONE" > "$zone_file"; }
     if (( changed == 0 )); then echo "up to date: $(jq length <<<"$wanted") machine(s) on $TAILNET_DNS_ZONE"
     elif [[ "$apply" == 1 ]]; then echo "$changed change(s) made"
-    else echo "$changed change(s) to make; run: tailnet-dns sync"; fi
+    else echo "$changed change(s) to make; run: tailnet-dns sync $TAILNET_DNS_ZONE"; fi
 }
 
 install_timer() {
@@ -169,10 +212,11 @@ uninstall_timer() {
     echo "uninstalled; the DNS records are still there"
 }
 
-case "${1:-}" in
-    plan)      load_settings; sync 0 ;;
-    sync)      load_settings; sync 1 ;;
-    install)   load_settings; install_timer ;;
+command="${1:-}"
+case "$command" in
+    plan)      load_settings "${2:-}"; sync 0 ;;
+    sync)      load_settings "${2:-}"; sync 1 ;;
+    install)   load_settings "${2:-}"; install_timer ;;
     uninstall) uninstall_timer ;;
-    *) echo "usage: tailnet-dns {plan | sync | install | uninstall}" >&2; exit 64 ;;
+    *) echo "usage: tailnet-dns {plan | sync | install} [zone] | uninstall" >&2; exit 64 ;;
 esac

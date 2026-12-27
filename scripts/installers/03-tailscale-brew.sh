@@ -1,9 +1,11 @@
 DESCRIPTION="Tailscale service"
 PLATFORMS="Darwin"
-REQUIRED_COMMANDS="tailscale"
 
 # The Brewfile installs tailscale but does not start its daemon. The Tailscale
-# app, if that is what this Mac uses, runs its own.
+# app, if that is what this Mac uses, runs its own, and the Brewfile step then
+# leaves Homebrew's tailscale out: nothing to start, and no command to need.
+[[ -d /Applications/Tailscale.app ]] || REQUIRED_COMMANDS="tailscale"
+
 check() { [[ -d /Applications/Tailscale.app ]] || pgrep -x tailscaled >/dev/null; }
 
 install() {
