@@ -158,27 +158,31 @@ brew_on_path() {
 # Names as one line: "a, b, c".
 _join_lines() { paste -sd, - <<<"${1%$'\n'}" | sed 's/,/, /g'; }
 
-# Runs every installer (or those matching a glob). A machine may be blank, set
-# up already, or half set up by something else, so each installer's check() asks
-# whether the result is there, whoever made it, and install() only adds what is
-# missing. One that fails does not stop the others; the summary lists it.
+# Runs every installer, or those matching the globs given, in one pass with one
+# summary. A machine may be blank, set up already, or half set up by something
+# else, so each installer's check() asks whether the result is there, whoever
+# made it, and install() only adds what is missing. One that fails does not stop
+# the others; the summary lists it.
+#   run_installers [glob...]
 run_installers() {
-    local glob="${1:-*.sh}"
     local dir="$DOTFILES/scripts/installers"
     if [[ ! -d "$dir" ]]; then
         return 0
     fi
+    (( $# )) || set -- '*.sh'
 
-    local platform installer name dependency missing rc saved_trap interrupted
+    local platform installer name dependency missing rc saved_trap interrupted glob
     local present=0 added="" needs_you="" failed=""
+    local -a installers=()
     platform="$(uname -s)"
-    local total=0
-    for installer in "$dir/"$glob; do
-        [[ -f "$installer" ]] && total=$((total + 1))
+    for glob in "$@"; do
+        for installer in "$dir/"$glob; do
+            if [[ -f "$installer" ]]; then installers+=("$installer"); fi
+        done
     done
-    progress_begin "$total"
-    for installer in "$dir/"$glob; do
-        [[ -f "$installer" ]] || continue
+    progress_begin "${#installers[@]}"
+    # The ${x[@]+...} form: bash 3.2 treats an empty array as unset under `set -u`.
+    for installer in ${installers[@]+"${installers[@]}"}; do
         unset DESCRIPTION PLATFORMS REQUIRED_COMMANDS check install 2>/dev/null || true
         source "$installer"
         name="${DESCRIPTION:-$(basename "$installer")}"
@@ -816,12 +820,10 @@ case "${1:-}" in
         bootstrap_zshrc
         ;;
     brew)
-        run_installers "00-homebrew.sh"
-        run_installers "01-brewfile.sh"
+        run_installers "00-homebrew.sh" "01-brewfile.sh"
         ;;
     apt)
-        run_installers "01-aptfile.sh"
-        run_installers "03-tailscale-apt.sh"
+        run_installers "01-aptfile.sh" "03-tailscale-apt.sh"
         ;;
     terminfo)
         run_installers "00-ghostty-terminfo.sh"
@@ -875,8 +877,7 @@ case "${1:-}" in
         ;;
     login)
         run rm -f "$LOGINS_DECLINED_FILE"
-        run_installers "02-gh-login.sh"
-        run_installers "19-cloudflare-cli.sh"
+        run_installers "02-gh-login.sh" "19-cloudflare-cli.sh"
         ;;
     sleep-default)
         configure_sleep_default
