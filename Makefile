@@ -69,6 +69,12 @@ sleep-default:
 dry-run:
 	@$(MAKE) install DRY_RUN=1
 
+# Looks at what a new shell ends up with. Changes nothing, so DRY_RUN does not apply.
+.PHONY: check
+check:
+	@command -v zsh >/dev/null || { echo "✗ zsh is not installed. Run make install first." >&2; exit 1; }
+	@DOTFILES="$(DOTFILES)" $(DOTFILES_DIR)scripts/check-shell
+
 help:
 	@echo "make install       Full setup: link + all installers"
 	@echo "make link          Bootstrap ~/.zshrc source line"
@@ -90,6 +96,7 @@ help:
 	@echo "make login         Log in to GitHub and Cloudflare, if not logged in yet"
 	@echo "make sleep-default Choose again whether this Mac sleeps normally or stays awake"
 	@echo "make dry-run       Preview what install would do"
+	@echo "make check         Check that a new shell is set up: hooks, PATH, commands"
 	@echo ""
 	@echo "Targets support DRY_RUN=1:  make link DRY_RUN=1"
 	@echo "TRACE=1 prints every command the bootstrap script runs, for debugging it."
