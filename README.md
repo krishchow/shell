@@ -16,6 +16,29 @@ Preview before making changes:
 make dry-run
 ```
 
+## Checking a machine
+
+```sh
+make check
+```
+
+`make check` starts a new interactive zsh that loads only this repo's `.zshrc`,
+from an empty environment, and checks what that shell ends up with:
+
+- `.zshrc` loads with exit status 0 and prints nothing to stderr, and `~/.zshrc` sources it
+- `scripts/` is on `PATH`, and the commands the Brewfile (macOS) or Aptfile (Linux) lists resolve
+- direnv's hook and the `chpwd` hooks are registered
+- nvm is loaded and `node` resolves
+- `git`, `brew` and `tailscale` run their command hooks, where the machine has them
+
+Your own `~/.zshrc`, `~/.zprofile` and current environment are left out, so a
+line that exists only on one machine cannot hide a gap in the repo. It changes
+nothing, and exits 1 with a list of what failed.
+
+On every pull request, GitHub Actions (`.github/workflows/ci.yml`) runs the real
+install and then `make check` on a blank Debian 13, and on macOS lints the
+scripts and runs `make dry-run`.
+
 ## What's included
 
 - **zsh bootstrap** — single source line in `~/.zshrc` wiring up env, path, aliases, and hooks
@@ -35,6 +58,7 @@ make dry-run
 | Link / migrate agent skills dir | `agent-sync-init` (`agent-sync-status` to check) |
 | Alias `main` → `master` everywhere | `alias_main_to_master.sh` |
 | Install repo-sync agent | `make sync-install` |
+| Check that a new shell is set up | `make check` |
 | Save the current Dock so `make install` reproduces it | `make dock-freeze` |
 | Show a progress line while a slow command runs | `progress run "label" -- <command>` (`progress demo` to see it) |
 | Change the default `.gitignore` for new repos | edit `git/gitignore.default` |
