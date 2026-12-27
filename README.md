@@ -48,6 +48,7 @@ scripts and runs `make dry-run`.
 - **chpwd hooks** — auto-link per-repo `.git/info/exclude` files and symlink `.agents/skills` ↔ `.claude/skills` on `cd` (one set of skill files for every harness)
 - **Command hooks** — scripts under `hooks/` that run before or after a command (`scripts/with-hooks`). `git init` gets a default `.gitignore`; `brew` and `tailscale` keep the tailscale daemon on the same version as its CLI
 - **repo-sync** — launchd agent that fetches all repos under `~/projects` hourly
+- **rc drift check** — reports anything in `~/.zshrc` and the other home rc files that this repo does not have, since a new machine would lack it
 
 ## Common tasks
 
@@ -69,6 +70,8 @@ scripts and runs `make dry-run`.
 | Let `lid-awake` work without a password | `make lid-awake-install` |
 | Log in to GitHub and Cloudflare (`make install` offers this once) | `make login` |
 | Choose again how this Mac sleeps by default (`make install` asks once) | `make sleep-default` |
+| See what `~/.zshrc` has that this repo lacks | `make rc-check` (a new shell says so once when that changes) |
+| Keep a line in `~/.zshrc` on purpose | add a piece of its text to `.rcignore` |
 | Add a new dependency | See `make help` or `.agents/skills/add-installer/SKILL.md` |
 
 ## Names for your machines

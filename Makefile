@@ -6,7 +6,7 @@ DRY_RUN   ?= 0
 export DOTFILES
 export DRY_RUN
 
-.PHONY: install link brew apt terminfo unlink freeze deepfreeze dock-freeze sync-install sync-uninstall launchd-install launchd-uninstall tailscale-restart-install tailscale-restart-uninstall lid-awake-install lid-awake-uninstall sleep-default login dry-run help
+.PHONY: install link brew apt terminfo unlink freeze deepfreeze dock-freeze sync-install sync-uninstall launchd-install launchd-uninstall tailscale-restart-install tailscale-restart-uninstall lid-awake-install lid-awake-uninstall sleep-default login rc-check dry-run help
 
 install:
 	@DOTFILES="$(DOTFILES)" DRY_RUN="$(DRY_RUN)" $(DOTFILES_DIR)scripts/bootstrap.sh install
@@ -66,6 +66,9 @@ login:
 sleep-default:
 	@DOTFILES="$(DOTFILES)" DRY_RUN="$(DRY_RUN)" $(DOTFILES_DIR)scripts/bootstrap.sh sleep-default
 
+rc-check:
+	@DOTFILES="$(DOTFILES)" DRY_RUN="$(DRY_RUN)" $(DOTFILES_DIR)scripts/bootstrap.sh rc-check
+
 dry-run:
 	@$(MAKE) install DRY_RUN=1
 
@@ -95,6 +98,7 @@ help:
 	@echo "make lid-awake-uninstall Remove that sudoers rule"
 	@echo "make login         Log in to GitHub and Cloudflare, if not logged in yet"
 	@echo "make sleep-default Choose again whether this Mac sleeps normally or stays awake"
+	@echo "make rc-check      List what ~/.zshrc and the other home rc files have that this repo lacks"
 	@echo "make dry-run       Preview what install would do"
 	@echo "make check         Check that a new shell is set up: hooks, PATH, commands"
 	@echo ""

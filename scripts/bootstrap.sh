@@ -158,6 +158,15 @@ brew_on_path() {
 # Names as one line: "a, b, c".
 _join_lines() { paste -sd, - <<<"${1%$'\n'}" | sed 's/,/, /g'; }
 
+# One line when ~/.zshrc or another home rc file has something the repo does
+# not (scripts/deepfreeze-shell.sh --check). Never fatal.
+rc_drift_note() {
+    local note
+    note="$("$DOTFILES/scripts/deepfreeze-shell.sh" --check --summary 2>/dev/null)" || {
+        [[ -z "$note" ]] || warn "$note"
+    }
+}
+
 # Runs every installer, or those matching the globs given, in one pass with one
 # summary. A machine may be blank, set up already, or half set up by something
 # else, so each installer's check() asks whether the result is there, whoever
@@ -169,7 +178,8 @@ run_installers() {
     if [[ ! -d "$dir" ]]; then
         return 0
     fi
-    (( $# )) || set -- '*.sh'
+    local full=0
+    if (( $# == 0 )); then full=1; set -- '*.sh'; fi
 
     local platform installer name dependency missing rc saved_trap interrupted glob
     local present=0 added="" needs_you="" failed=""
@@ -247,6 +257,9 @@ run_installers() {
         else ok "Added: $(_join_lines "$added")"; fi
     fi
     [[ -z "$needs_you" ]] || warn "Not done, see above: $(_join_lines "$needs_you")"
+    # A full install also says whether the home rc files hold anything this
+    # repo lacks: such a line works here and is missing on the next machine.
+    if (( full )); then rc_drift_note; fi
     if [[ -n "$failed" ]]; then
         err "Failed, see above: $(_join_lines "$failed")"
         return 1
@@ -777,7 +790,7 @@ configure_sleep_default() {
 # ────────────────────────────── dispatch ──────────────────────────────
 
 usage() {
-    echo "Usage: $0 {link|brew|apt|terminfo|unlink|install|freeze|deepfreeze|dock-freeze|sync-install|sync-uninstall|launchd-install|launchd-uninstall|tailscale-restart-install|tailscale-restart-uninstall|lid-awake-install|lid-awake-uninstall|sleep-default|login}"
+    echo "Usage: $0 {link|brew|apt|terminfo|unlink|install|freeze|deepfreeze|dock-freeze|sync-install|sync-uninstall|launchd-install|launchd-uninstall|tailscale-restart-install|tailscale-restart-uninstall|lid-awake-install|lid-awake-uninstall|sleep-default|login|rc-check}"
     echo ""
     echo "  link                Bootstrap ~/.zshrc source line"
     echo "  brew                Install Homebrew + Brewfile packages (macOS)"
@@ -798,6 +811,7 @@ usage() {
     echo "  lid-awake-uninstall  Remove that sudoers rule"
     echo "  login               Log in to GitHub and Cloudflare, if not logged in yet"
     echo "  sleep-default       Choose again whether this Mac sleeps normally or stays awake"
+    echo "  rc-check            List what ~/.zshrc and the other home rc files have that this repo lacks"
     echo ""
     echo "Environment:"
     echo "  DRY_RUN=1  Preview without making changes"
@@ -881,6 +895,9 @@ case "${1:-}" in
         ;;
     sleep-default)
         configure_sleep_default
+        ;;
+    rc-check)
+        "$DOTFILES/scripts/deepfreeze-shell.sh" --check
         ;;
     *)
         usage

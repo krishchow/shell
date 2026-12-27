@@ -1,0 +1,14 @@
+# Text in ~/.zshrc, ~/.zprofile, ~/.zshenv, ~/.bash_profile and ~/.bashrc that
+# is meant to stay there. `make rc-check` and the notice at shell start report
+# anything in those files that this repo does not have; an entry listed here is
+# left out of that.
+#
+# One piece of text per line. An entry in an rc file (a line, or a whole
+# if/case/loop/function block) is ignored when any of its lines contains it.
+# Lines starting with # and blank lines are skipped.
+#
+# For lines an app writes for itself on each machine, and for settings that
+# only make sense on one machine. Anything else belongs in the repo.
+
+# OrbStack adds this to ~/.zprofile when it is installed.
+.orbstack/shell/init.zsh
