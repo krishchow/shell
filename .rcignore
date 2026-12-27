@@ -12,3 +12,7 @@
 
 # OrbStack adds this to ~/.zprofile when it is installed.
 .orbstack/shell/init.zsh
+
+# nvm's installer adds this to ~/.zshrc or ~/.bashrc on every machine. The repo
+# loads nvm without it (make check passes with the home rc files left out).
+export NVM_DIR=
