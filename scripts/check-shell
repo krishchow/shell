@@ -1,0 +1,165 @@
+#!/usr/bin/env zsh
+# make check: is the shell on this machine set up?
+#
+# Starts a new interactive zsh that loads this repo's .zshrc and nothing else,
+# from an empty environment, then checks what that shell ends up with: hooks
+# registered, functions defined, commands found. Your own ~/.zshrc, ~/.zprofile
+# and the environment of the shell you run this from are left out on purpose.
+# A line that exists only there (a hook, a PATH entry) would otherwise make
+# every check pass on your machine and on no other.
+#
+# It looks at results, not at markers, and expects only what this machine was
+# promised: nothing from Homebrew on Linux, no hook for a command that is not
+# installed. Changes nothing. Exits 1 with a list of what failed.
+#
+#   scripts/check-shell            (or: make check)
+#   DOTFILES=<checkout> scripts/check-shell
+
+if [[ -z ${CHECK_SHELL_INNER:-} ]]; then
+    : ${DOTFILES:=${0:A:h:h}}
+    # The PATH a login starts with on macOS and on Debian, before any rc file.
+    exec env -i \
+        HOME=$HOME USER=${USER:-$(id -un)} LOGNAME=${LOGNAME:-$(id -un)} \
+        TERM=${TERM:-dumb} ${LANG:+LANG=$LANG} ${LC_ALL:+LC_ALL=$LC_ALL} \
+        PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin \
+        DOTFILES=$DOTFILES CHECK_SHELL_INNER=1 \
+        $commands[zsh] -f -i ${0:A}
+fi
+
+# Everything below is defined before .zshrc is loaded, so an alias or option it
+# sets cannot change how the checks themselves are read.
+
+typeset -g WANT=$DOTFILES LOAD_STATUS=0 LOAD_STDERR=""
+typeset -ga FAILED=()
+typeset -gi PASSED=0 SKIPPED=0
+
+pass() { print -r -- "✓ $1"; (( ++PASSED )) }
+fail() { print -r -- "✗ $1" >&2; FAILED+=("$1") }
+skip() { print -r -- "- $1"; (( ++SKIPPED )) }
+
+# expect <status> "<what should be true>" ["<what was found instead>"]
+expect() {
+    if (( $1 == 0 )); then pass "$2"; else fail "expected: $2${3:+ (found: $3)}"; fi
+}
+
+# Is package $1 in the package list this platform installs from?
+promised() {
+    if [[ $OSTYPE == darwin* ]]; then
+        grep -q "^brew \"$1\"" "$DOTFILES/Brewfile" 2>/dev/null
+    else
+        grep -qE "^$1[[:space:]]*(#.*)?\$" "$DOTFILES/Aptfile" 2>/dev/null
+    fi
+}
+
+run_checks() {
+    emulate -L zsh
+    setopt extendedglob
+    local list=Aptfile entry cmd package fn dir found
+    local -a scripts hooks
+    [[ $OSTYPE == darwin* ]] && list=Brewfile
+
+    # ── .zshrc itself ──
+    expect $LOAD_STATUS ".zshrc returns 0" "status $LOAD_STATUS"
+    [[ -z $LOAD_STDERR ]]
+    expect $? ".zshrc prints nothing to stderr" "${LOAD_STDERR//$'\n'/ | }"
+    [[ ${DOTFILES:A} == ${WANT:A} ]]
+    expect $? "DOTFILES is $WANT" "${DOTFILES:-unset}"
+    # What `make link` is for. ~ and \$HOME are spelled out before matching.
+    sed -e 's/^[[:space:]]*#.*//' -e "s|\$HOME|$HOME|g" -e "s|~/|$HOME/|g" ~/.zshrc 2>/dev/null \
+        | grep -qF -e "$WANT/.zshrc" -e "${WANT:A}/.zshrc"
+    expect $? "~/.zshrc sources $WANT/.zshrc (make link adds the line)"
+
+    # ── PATH and the commands the package lists promise ──
+    (( ${path[(Ie)$DOTFILES/scripts]} ))
+    expect $? "$DOTFILES/scripts is on PATH"
+    [[ -x $DOTFILES/scripts/with-hooks ]] && whence -p with-hooks >/dev/null
+    expect $? "with-hooks, one of those scripts, resolves"
+    # command:package. git is needed everywhere (macOS has its own); the rest
+    # are checked where this platform's package list names them.
+    for entry in git:git jq:jq gh:gh direnv:direnv tmux:tmux tree:tree; do
+        cmd=${entry%%:*} package=${entry#*:}
+        if [[ $cmd == git ]] || promised $package; then
+            whence -p $cmd >/dev/null
+            expect $? "$cmd resolves ($([[ $cmd == git ]] && print "needed everywhere" || print "$list lists $package"))"
+        else
+            skip "$cmd: $list does not list $package, so it is not expected"
+        fi
+    done
+    if [[ $OSTYPE == darwin* ]]; then
+        whence -p brew >/dev/null
+        expect $? "brew resolves (macOS installs from Homebrew)"
+    fi
+
+    # ── direnv ──
+    if whence -p direnv >/dev/null; then
+        (( ${precmd_functions[(Ie)_direnv_hook]} ))
+        expect $? "direnv's hook _direnv_hook is in precmd_functions" "${precmd_functions:-none}"
+        (( ${chpwd_functions[(Ie)_direnv_hook]} ))
+        expect $? "direnv's hook _direnv_hook is in chpwd_functions" "${chpwd_functions:-none}"
+    else
+        skip "direnv is not installed, so its hook is not expected"
+    fi
+
+    # ── nvm and node ──
+    if [[ -s $HOME/.nvm/nvm.sh || -s ${NVM_DIR:-$HOME/.nvm}/nvm.sh ]]; then
+        (( $+functions[nvm] ))
+        expect $? "nvm is loaded (the nvm function exists)" "NVM_DIR=${NVM_DIR:-unset}"
+        whence -p node >/dev/null
+        expect $? "node resolves" "nvm default: $(nvm version default 2>/dev/null || print unknown)"
+    else
+        skip "nvm is not installed, so nvm and node are not expected"
+    fi
+
+    # ── chpwd hooks: every one a startup file here registers ──
+    hooks=(${(f)"$(sed -n 's/^add-zsh-hook chpwd \([^[:space:]]*\).*/\1/p' $DOTFILES/.*.zsh(N) /dev/null)"})
+    (( $#hooks ))
+    expect $? "the startup files in $DOTFILES register chpwd hooks (add-zsh-hook chpwd <name>)"
+    for fn in $hooks; do
+        (( ${chpwd_functions[(Ie)$fn]} && $+functions[$fn] ))
+        expect $? "chpwd hook $fn is defined and in chpwd_functions" "${chpwd_functions:-none}"
+    done
+
+    # ── command hooks: one function per hooked command this machine has ──
+    for dir in $DOTFILES/hooks/*(N/); do
+        cmd=${dir:t}
+        scripts=($dir/(before|after)(|-*)/*(N*))
+        (( $#scripts )) || continue
+        if (( $+commands[$cmd] )); then
+            found="no function"
+            (( $+functions[$cmd] )) && found="a function that does not call it"
+            [[ ${functions[$cmd]:-} == *$DOTFILES/scripts/with-hooks* ]]
+            expect $? "$cmd is a function that runs hooks/$cmd through with-hooks" "$found"
+        else
+            skip "$cmd is not installed, so no hook function for it is expected"
+        fi
+    done
+}
+
+summary() {
+    emulate -L zsh
+    local line
+    print ""
+    if (( $#FAILED == 0 )); then
+        print -r -- "✓ $PASSED checks passed$( (( SKIPPED )) && print ", $SKIPPED not expected on this machine")"
+        return 0
+    fi
+    print -r -- "✗ $#FAILED of $(( PASSED + $#FAILED )) checks failed:" >&2
+    for line in $FAILED; do print -r -- "    $line" >&2; done
+    return 1
+}
+
+print -r -- "→ Checking a new interactive zsh that loads only $WANT/.zshrc"
+
+# From /, so the chpwd hooks, which also run once on load, are in no repo.
+cd /
+LOAD_ERRORS="$(mktemp)" || exit 1
+# At the top level, as ~/.zshrc sources it: not inside a function, where a
+# plain `typeset` in a startup file would make a local.
+source "$WANT/.zshrc" 2>"$LOAD_ERRORS"
+LOAD_STATUS=$?
+LOAD_STDERR="$(<"$LOAD_ERRORS")"
+rm -f "$LOAD_ERRORS"
+
+run_checks
+summary
+exit $?
