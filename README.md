@@ -19,7 +19,8 @@ make dry-run
 ## What's included
 
 - **zsh bootstrap** — single source line in `~/.zshrc` wiring up env, path, aliases, and hooks
-- **Homebrew + Brewfile** — formulas, casks, and npm packages
+- **Homebrew + Brewfile** — formulas, casks, and npm packages (macOS)
+- **Aptfile** — the packages Debian and Ubuntu get instead, with `sudo apt-get`
 - **Installers** — idempotent setup for tools brew doesn't cover (nvm, Maestro, git-lfs)
 - **chpwd hooks** — auto-link per-repo `.git/info/exclude` files and symlink `.agents/skills` ↔ `.claude/skills` on `cd` (one set of skill files for every harness)
 - **Command hooks** — scripts under `hooks/` that run before or after a command (`scripts/with-hooks`). `git init` gets a default `.gitignore`; `brew` and `tailscale` keep the tailscale daemon on the same version as its CLI
@@ -53,9 +54,9 @@ make dry-run
 - **Anywhere on your tailnet:** `<hostname>`, through Tailscale's MagicDNS, after
   `sudo tailscale up`. mDNS does not cross a tailnet.
 - **On your own domain:** `<hostname>.<your domain>`, through public Cloudflare
-  records that `tailnet-dns` keeps in step with the tailnet. Try `tailnet-dns plan`,
-  then `tailnet-dns install` on one always-on machine. Settings are described at
-  the top of `scripts/tailnet-dns`.
+  records that `tailnet-dns` keeps in step with the tailnet. After
+  `make login`, try `tailnet-dns plan <domain>`, then `tailnet-dns install <domain>`
+  on one always-on machine.
 
 To accept ssh over the tailnet on a Mac or Linux machine, run `sudo tailscale up
 --ssh` when joining, or `sudo tailscale set --ssh` later. Access follows your
@@ -65,6 +66,19 @@ Login setting. On a Mac it needs the Homebrew `tailscale`, not the Tailscale app
 Both use the machine's hostname. To pick a readable one:
 `sudo hostnamectl set-hostname <name>` (on a Mac, System Settings › General ›
 Sharing › Local hostname).
+
+## Linux (Debian and Ubuntu)
+
+`make install` installs the packages in `Aptfile` with `sudo apt-get` instead of
+using Homebrew, then Tailscale from its own apt repository. `make apt` does just
+that part. On a bare machine, `sudo apt install git` to clone this repo, then
+run `bash scripts/bootstrap.sh install`. Run `chsh -s /usr/bin/zsh` once to make
+zsh the login shell.
+
+Not in Debian, so not installed: `actionlint`, `packer`, `pnpm`, `tfenv`, `uv`
+and the Brewfile's other extras. Steps that need a missing tool skip with a
+message, and the summary at the end lists them. Freezing, launchd agents, the
+Dock and the sleep tools are macOS only.
 
 ## Tailscale sessions
 
@@ -93,17 +107,9 @@ cd ~/projects/shell
 make terminfo
 ```
 
-On Debian and Ubuntu, `make install` installs the packages in `Aptfile` with
-`sudo apt-get` instead of using Homebrew, then Tailscale from its own apt
-repository. `make apt` does just that part. On a bare machine, `sudo apt install
-git` to clone this repo, then run `bash scripts/bootstrap.sh install`. Run
-`chsh -s /usr/bin/zsh` once to make zsh the login shell.
-
-Not in Debian, so not installed: `actionlint`, `packer`, `pnpm`, `tfenv`, `uv`
-and the Brewfile's other extras. Steps that need a missing tool skip with a message.
-Both targets support `DRY_RUN=1`.
-If `make` is not installed, use `bash scripts/bootstrap.sh install` for full
-setup, or `bash scripts/bootstrap.sh terminfo` for just terminal support.
+Both `make install` and `make terminfo` support `DRY_RUN=1`. If `make` is not
+installed, use `bash scripts/bootstrap.sh install` for full setup, or
+`bash scripts/bootstrap.sh terminfo` for just terminal support.
 
 The installer requires `tic` and `infocmp` (`ncurses-bin` on Debian), skips an
 existing usable definition, and is safe to repeat. Reconnect SSH or run

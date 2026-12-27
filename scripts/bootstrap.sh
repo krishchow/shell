@@ -874,7 +874,7 @@ case "${1:-}" in
         uninstall_lid_awake
         ;;
     login)
-        rm -f "$LOGINS_DECLINED_FILE"
+        run rm -f "$LOGINS_DECLINED_FILE"
         run_installers "02-gh-login.sh"
         run_installers "19-cloudflare-cli.sh"
         ;;

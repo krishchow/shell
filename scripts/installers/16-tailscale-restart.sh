@@ -4,8 +4,8 @@ REQUIRED_COMMANDS="tailscale"
 
 # `brew upgrade` can't restart the root tailscaled daemon, so scripts/tailscale-sync
 # does it (see hooks/brew/after, hooks/tailscale/before, .tailscale.zsh). This
-# installs the sudoers rule that lets it do that without a password. It is the
-# one installer that asks for sudo: the rule lives in /etc/sudoers.d.
+# installs the sudoers rule that lets it do that without a password. It asks for
+# sudo: the rule lives in /etc/sudoers.d.
 check() {
     [[ -e "$TAILSCALE_SUDOERS" ]]
 }
