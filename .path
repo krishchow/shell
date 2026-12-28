@@ -9,10 +9,6 @@ export PATH="$PATH:$HOME/Library/Python/3.9/bin"
 # Java
 [[ -n "${JAVA_HOME:-}" ]] && export PATH="$JAVA_HOME/bin:$PATH"
 
-# Node
-[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
-[ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"
-
 # pnpm — the global bin dir moved between majors: pnpm 10 installs shims into
 # $PNPM_HOME, pnpm 11 into $PNPM_HOME/bin. Homebrew pnpm (10.x) and the
 # pnpm-managed one (11.x) both run on this machine, so put both on PATH.
@@ -51,4 +47,10 @@ export PATH="/usr/local/bin:$PATH"
 
 # --- deepfreeze: migrated from /Users/krish/.zshrc on 2026-12-25 ---
 [[ $OSTYPE == darwin* ]] && export PATH="/opt/homebrew/bin:$PATH"
+
+# Node. Below the Homebrew line on purpose: whichever comes last wins, and
+# Homebrew's node (a dependency of other formulas) is newer than projects pin.
+[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
+[ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"
+
 export ASC_PRIVATE_KEY_PATH="$HOME/.appstoreconnect/private_keys/AuthKey_PL9FD94X94.p8"

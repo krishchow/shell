@@ -106,6 +106,8 @@ run_checks() {
         expect $? "nvm is loaded (the nvm function exists)" "NVM_DIR=${NVM_DIR:-unset}"
         whence -p node >/dev/null
         expect $? "node resolves" "nvm default: $(nvm version default 2>/dev/null || print unknown)"
+        [[ -n ${NVM_BIN:-} && $(whence -p node) == $NVM_BIN/node ]]
+        expect $? "node is nvm's, not Homebrew's" "$(whence -p node)"
     else
         skip "nvm is not installed, so nvm and node are not expected"
     fi
