@@ -15,5 +15,7 @@ source "$DOTFILES/.tailscale-session.zsh"
 source "$DOTFILES/.rc-drift.zsh"
 source "$DOTFILES/.hooks.zsh"
 
-# direnv goes last so its prompt hook runs after everything above.
+# direnv loads a project's .envrc on cd and at each prompt. Where this line
+# sits does not set the order: direnv puts its hook at the front of the precmd
+# and chpwd lists, so it runs before the hooks above.
 if command -v direnv >/dev/null; then eval "$(direnv hook zsh)"; fi
