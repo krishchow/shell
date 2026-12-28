@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Syntax checks, shellcheck and a dry run of the install. Changes nothing.
+#
+# One definition of "lint" for every place it runs: `make lint`, `make verify`
+# and the hosted macOS job. On a Mac the syntax checks and the dry run use
+# /bin/bash 3.2, which is what a new Mac runs these scripts with.
+
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+
+step() { printf '\n→ %s\n' "$*"; }
+
+for tool in git zsh shellcheck make; do
+    command -v "$tool" >/dev/null || { echo "lint: needs $tool (the Brewfile and the Aptfile list it)" >&2; exit 1; }
+done
+
+status=0
+
+step "Syntax: bash -n with $(/bin/bash --version | head -n 1 | sed 's/ (.*//'), zsh -n"
+# Standalone scripts, by their first line.
+while IFS= read -r file; do
+    [ -f "$file" ] || continue
+    first="$(head -n 1 "$file")"
+    case "$first" in
+        '#!'*bash*) /bin/bash -n "$file" || status=1 ;;
+        '#!'*zsh*) zsh -n "$file" || status=1 ;;
+    esac
+done < <(git ls-files -co --exclude-standard)
+# Sourced by bootstrap.sh, so no first line to go by.
+for file in scripts/installers/*.sh scripts/lib/*.sh; do
+    /bin/bash -n "$file" || status=1
+done
+# .zshrc and every file it sources.
+for file in .zshrc $(sed -n 's|^source "[$]DOTFILES/\(.*\)"$|\1|p' .zshrc); do
+    zsh -n "$file" || status=1
+done
+[ "$status" = 0 ] || { echo "lint: syntax errors above" >&2; exit 1; }
+echo "✓ syntax"
+
+# Scoped to what is clean today, so a new warning fails.
+step "shellcheck $(shellcheck --version | sed -n 's/^version: //p')"
+standalone=()
+while IFS= read -r file; do
+    [ -f "$file" ] || continue
+    if [ "$file" = scripts/bootstrap.sh ]; then continue; fi      # below, with exclusions
+    if [ "$file" = scripts/git-configure.sh ]; then continue; fi  # SC2034 today
+    first="$(head -n 1 "$file")"
+    case "$first" in
+        '#!'*bash*) standalone+=("$file") ;;
+    esac
+done < <(git ls-files -co --exclude-standard)
+shellcheck -S warning "${standalone[@]}"
+# Three codes it trips today: a sourced path built at run time, "~" in
+# messages, and grep -q at the end of a pipe.
+shellcheck -S warning -e SC1090,SC2088,SC2337 scripts/bootstrap.sh
+# Sourced by bootstrap.sh: no shebang, and the variables they set
+# (DESCRIPTION, PLATFORMS, ...) are read there, hence SC2034.
+shellcheck -S warning -s bash -e SC2034,SC2088 scripts/installers/*.sh scripts/lib/*.sh
+echo "✓ shellcheck"
+
+step "make dry-run"
+# bootstrap.sh starts with `#!/usr/bin/env bash`. On a Mac, put the system bash
+# first on PATH so the dry run is known to run under 3.2.
+if [ "$(uname -s)" = Darwin ]; then
+    first_bash="$(mktemp -d)"
+    trap 'rm -rf "$first_bash"' EXIT
+    ln -s /bin/bash "$first_bash/bash"
+    PATH="$first_bash:$PATH"
+    version="$(bash -c 'echo "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')"
+    [ "$version" = 3.2 ] || { echo "lint: expected bash 3.2 first on PATH, found $version" >&2; exit 1; }
+fi
+make --no-print-directory dry-run DOTFILES="$PWD"
+echo ""
+echo "✓ lint passed"

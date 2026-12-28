@@ -1,13 +1,19 @@
 name: CI
 
-# Guards against "works on my machine because of something only my machine
-# has": the real install runs on a blank Debian, then `make check` asserts that
-# a new shell there is set up. macOS gets lint and a dry run only.
+# Hosted runners are off by default: the same checks run on the maintainer's
+# machine with `make verify` (scripts/verify), which can record its result on a
+# pull request as a commit status. A hosted macOS job has waited ten minutes or
+# more for a runner to do thirty seconds of work.
+#
+# To request one hosted run for a pull request's current revision, add the
+# `run-ci` label. For a later commit, remove the label and add it again. "Run
+# workflow" in the Actions tab runs it for any branch.
 
 on:
   pull_request:
-  push:
     branches: [main]
+    types: [labeled]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -19,6 +25,9 @@ concurrency:
 jobs:
   debian:
     name: Fresh Debian (install, then check)
+    # The label added by this event. A label already on the PR does not opt
+    # later commits in.
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
     runs-on: ubuntu-latest
     container: debian:13
     timeout-minutes: 30
@@ -26,8 +35,8 @@ jobs:
       run:
         shell: bash
     steps:
-      # What the README asks for on a bare machine: git, to clone with. Before
-      # checkout, so that it makes a real clone and not a download without .git.
+      # Before checkout, so that it makes a real clone and not a download
+      # without .git.
       - name: Install git and sudo
         run: |
           apt-get update -q
@@ -41,31 +50,13 @@ jobs:
           submodules: false
           persist-credentials: false
 
-      # The install runs as a normal user with passwordless sudo, not as root
-      # (which the container starts as). That is what a real machine looks like
-      # and what the manual tests on Debian VMs used. As root, sudo_for in
-      # bootstrap.sh runs commands directly, so the sudo path would go untested,
-      # and files meant for a home directory would land in root's.
-      # The clone goes to ~/projects/shell, the Makefile's default DOTFILES.
-      - name: Create a user with passwordless sudo
-        run: |
-          useradd --create-home --shell /bin/bash tester
-          echo 'tester ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/tester
-          mkdir -p /home/tester/projects
-          cp -a "$GITHUB_WORKSPACE" /home/tester/projects/shell
-          chown -R tester:tester /home/tester/projects
-
-      # make is not there yet: the Aptfile installs it. There is no terminal, so
-      # the logins are listed as "not done". That does not fail the run; a
-      # failed installer does.
-      - name: Install (real)
-        run: sudo -u tester -H bash -c 'cd ~/projects/shell && bash scripts/bootstrap.sh install'
-
-      - name: make check
-        run: sudo -u tester -H bash -c 'cd ~/projects/shell && make check'
+      # The same script `make verify` runs in local Docker.
+      - name: Install as a normal user, then make check
+        run: bash scripts/ci/fresh-debian "$GITHUB_WORKSPACE"
 
   macos:
     name: macOS (lint and dry run)
+    if: github.event_name != 'pull_request' || github.event.label.name == 'run-ci'
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -74,62 +65,11 @@ jobs:
           submodules: false
           persist-credentials: false
 
-      - name: Syntax (bash -n with /bin/bash 3.2, zsh -n)
-        run: |
-          /bin/bash --version | head -n 1
-          zsh --version
-          status=0
-          # Standalone scripts, by their first line.
-          while IFS= read -r file; do
-            [ -f "$file" ] || continue
-            case "$(head -n 1 "$file")" in
-              '#!'*bash*) /bin/bash -n "$file" || status=1 ;;
-              '#!'*zsh*) zsh -n "$file" || status=1 ;;
-            esac
-          done < <(git ls-files)
-          # Sourced by bootstrap.sh, so no first line to go by.
-          for file in scripts/installers/*.sh scripts/lib/*.sh; do
-            /bin/bash -n "$file" || status=1
-          done
-          # .zshrc and every file it sources.
-          for file in .zshrc $(sed -n 's|^source "[$]DOTFILES/\(.*\)"$|\1|p' .zshrc); do
-            zsh -n "$file" || status=1
-          done
-          exit "$status"
-
-      # Scoped to what is clean today, so a new warning fails the build.
-      - name: shellcheck
+      - name: Install shellcheck
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
-        run: |
-          command -v shellcheck >/dev/null || brew install shellcheck
-          shellcheck --version | sed -n 2p
-          standalone=()
-          while IFS= read -r file; do
-            [ -f "$file" ] || continue
-            case "$file" in
-              scripts/bootstrap.sh) continue ;;      # below, with exclusions
-              scripts/git-configure.sh) continue ;;  # SC2034 today
-            esac
-            case "$(head -n 1 "$file")" in
-              '#!'*bash*) standalone+=("$file") ;;
-            esac
-          done < <(git ls-files)
-          shellcheck -S warning "${standalone[@]}"
-          # Three codes it trips today: a sourced path built at run time, "~" in
-          # messages, and grep -q at the end of a pipe.
-          shellcheck -S warning -e SC1090,SC2088,SC2337 scripts/bootstrap.sh
-          # Sourced by bootstrap.sh: no shebang, and the variables they set
-          # (DESCRIPTION, PLATFORMS, ...) are read there, hence SC2034.
-          shellcheck -S warning -s bash -e SC2034,SC2088 scripts/installers/*.sh scripts/lib/*.sh
+        run: command -v shellcheck >/dev/null || brew install shellcheck
 
-      # bootstrap.sh starts with `#!/usr/bin/env bash`. Put the system bash
-      # first on PATH so the dry run is known to run under 3.2, as on a new Mac.
-      - name: make dry-run with /bin/bash 3.2
-        run: |
-          mkdir "$RUNNER_TEMP/system-bash"
-          ln -s /bin/bash "$RUNNER_TEMP/system-bash/bash"
-          export PATH="$RUNNER_TEMP/system-bash:$PATH"
-          bash --version | head -n 1
-          [[ "$(bash -c 'echo "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"')" == 3.2 ]]
-          make dry-run DOTFILES="$PWD"
+      # The same script `make lint` runs locally.
+      - name: Lint and dry run
+        run: scripts/ci/lint

@@ -78,6 +78,15 @@ check:
 	@command -v zsh >/dev/null || { echo "✗ zsh is not installed. Run make install first." >&2; exit 1; }
 	@DOTFILES="$(DOTFILES)" $(DOTFILES_DIR)scripts/check-shell
 
+# The checks a pull request needs, run on this machine instead of on hosted
+# runners. REPORT=1 also records the result on GitHub as a commit status.
+.PHONY: lint verify
+lint:
+	@$(DOTFILES_DIR)scripts/verify --quick $(if $(filter 1,$(REPORT)),--report)
+
+verify:
+	@$(DOTFILES_DIR)scripts/verify $(if $(filter 1,$(REPORT)),--report)
+
 help:
 	@echo "make install       Full setup: link + all installers"
 	@echo "make link          Bootstrap ~/.zshrc source line"
@@ -101,6 +110,8 @@ help:
 	@echo "make rc-check      List what ~/.zshrc and the other home rc files have that this repo lacks"
 	@echo "make dry-run       Preview what install would do"
 	@echo "make check         Check that a new shell is set up: hooks, PATH, commands"
+	@echo "make lint          Syntax checks, shellcheck and a dry run (REPORT=1 records it on GitHub)"
+	@echo "make verify        lint, then the real install on a blank Debian in local Docker (REPORT=1 too)"
 	@echo ""
 	@echo "Targets support DRY_RUN=1:  make link DRY_RUN=1"
 	@echo "TRACE=1 prints every command the bootstrap script runs, for debugging it."
