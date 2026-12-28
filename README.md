@@ -35,9 +35,30 @@ Your own `~/.zshrc`, `~/.zprofile` and current environment are left out, so a
 line that exists only on one machine cannot hide a gap in the repo. It changes
 nothing, and exits 1 with a list of what failed.
 
-On every pull request, GitHub Actions (`.github/workflows/ci.yml`) runs the real
-install and then `make check` on a blank Debian 13, and on macOS lints the
-scripts and runs `make dry-run`.
+## Checking a change
+
+The checks for a change run on your own machine, not on hosted runners.
+
+```sh
+make lint            # syntax checks, shellcheck and a dry run: seconds
+make verify          # lint, then the real install and `make check` on a blank Debian 13 in local Docker: minutes
+make verify REPORT=1 # the same, and record the result on the pull request
+```
+
+`make verify` tests your uncommitted changes too. It clones the repo into a
+throwaway container without the private `secrets/` submodule, as a machine
+nobody has logged in on would have it. It needs Docker; `make lint` does not.
+
+`REPORT=1` posts a commit status named `shell/verify` (`shell/lint` for
+`make lint`) on the current commit: pending, then success or failure. It needs
+a clean checkout whose commit is pushed, so the status describes exactly what
+GitHub has.
+
+GitHub Actions stays idle when a pull request is opened, updated or merged. To
+request one hosted run for a pull request's current revision, add the `run-ci`
+label; for a later commit, remove it and add it again. **Run workflow** in the
+Actions tab runs it for any branch. The hosted run does the same two things: the
+Debian install and check, and the lint on macOS.
 
 ## What's included
 
@@ -60,6 +81,7 @@ scripts and runs `make dry-run`.
 | Alias `main` → `master` everywhere | `alias_main_to_master.sh` |
 | Install repo-sync agent | `make sync-install` |
 | Check that a new shell is set up | `make check` |
+| Check a change before merging it | `make verify` (`REPORT=1` records it on the pull request) |
 | Save the current Dock so `make install` reproduces it | `make dock-freeze` |
 | Show a progress line while a slow command runs | `progress run "label" -- <command>` (`progress demo` to see it) |
 | Change the default `.gitignore` for new repos | edit `git/gitignore.default` |

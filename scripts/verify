@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# verify             lint, then the real install and `make check` on a blank
+#                    Debian in local Docker
+# verify --quick     lint only
+# verify --report    also record the result on GitHub, as a commit status on HEAD
+#
+# The checks run on this machine, not on hosted runners: a hosted macOS job
+# can wait ten minutes or more for a runner to do thirty seconds of work.
+# `make lint` and `make verify` call this. --report is how a pull request shows
+# the result: it posts a status named shell/lint or shell/verify for the commit,
+# pending first, then success or failure. It needs a clean checkout whose HEAD
+# is pushed, so the status describes exactly the commit GitHub has.
+#
+# Without --report, uncommitted changes are included in what is tested.
+# The private secrets/ submodule is never copied into the container.
+
+set -euo pipefail
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+quick=0
+report=0
+for arg in "$@"; do
+    case "$arg" in
+        --quick)  quick=1 ;;
+        --report) report=1 ;;
+        *) echo "usage: verify [--quick] [--report]" >&2; exit 64 ;;
+    esac
+done
+context=shell/verify
+if (( quick )); then context=shell/lint; fi
+
+die() { echo "verify: $*" >&2; exit 1; }
+
+# Changes to tracked or untracked files. What is inside a submodule is not part
+# of the commit under test; a moved submodule pointer is.
+dirty() { [[ -n "$(git -C "$repo" status --porcelain --untracked-files=all --ignore-submodules=dirty)" ]]; }
+
+sha=""
+post() {
+    (( report )) || return 0
+    (cd "$repo" && gh api --silent --method POST "repos/{owner}/{repo}/statuses/$sha" \
+        -f state="$1" -f context="$context" -f description="$2")
+}
+
+stage=""
+work=""
+container="shell-verify-$$"
+finish() {
+    local rc=$?
+    trap - EXIT
+    if (( rc != 0 )) && [[ -n "$stage" ]]; then
+        post failure "Failed locally: $stage" || true
+    fi
+    docker rm -f "$container" >/dev/null 2>&1 || true
+    [[ -z "$work" ]] || rm -rf "$work"
+    exit "$rc"
+}
+trap finish EXIT
+trap 'exit 130' INT TERM
+
+fresh_debian() {
+    command -v docker >/dev/null || die "the Debian run needs Docker (make lint runs without it)"
+    docker info >/dev/null 2>&1 || die "Docker is not running"
+    work="$(mktemp -d "${TMPDIR:-/tmp}/shell-verify.XXXXXX")"
+    # A real clone of HEAD, without the private submodule: what a new machine gets.
+    git clone -q --no-hardlinks "$repo" "$work/shell"
+    if dirty; then
+        local patch="$work/uncommitted.patch" others="$work/untracked.list"
+        git -C "$repo" diff HEAD --binary --ignore-submodules=all > "$patch"
+        if [[ -s "$patch" ]]; then git -C "$work/shell" apply --whitespace=nowarn "$patch"; fi
+        git -C "$repo" ls-files -o --exclude-standard -z > "$others"
+        if [[ -s "$others" ]]; then
+            (cd "$repo" && tar -cf - --null -T "$others") | tar -xf - -C "$work/shell"
+        fi
+        echo "Testing HEAD plus the uncommitted changes in $repo"
+    else
+        echo "Testing $(git -C "$repo" log --oneline -1)"
+    fi
+    docker run --rm --name "$container" -v "$work/shell:/src:ro" "${VERIFY_IMAGE:-debian:13}" \
+        bash /src/scripts/ci/fresh-debian /src
+}
+
+if (( report )); then
+    command -v gh >/dev/null || die "--report needs gh"
+    dirty && die "--report needs a clean checkout, untracked files included, so the status matches the commit"
+    sha="$(git -C "$repo" rev-parse --verify HEAD)"
+    post pending "Running local checks" \
+        || die "could not post a status for ${sha:0:7}: push the commit first, and check gh auth status"
+fi
+
+stage="lint"
+printf '== lint\n'
+"$repo/scripts/ci/lint"
+stage=""
+
+if (( ! quick )); then
+    stage="fresh Debian install"
+    printf '\n== fresh Debian (local Docker)\n'
+    fresh_debian
+    stage=""
+fi
+
+if (( report )); then
+    if dirty || [[ "$(git -C "$repo" rev-parse --verify HEAD)" != "$sha" ]]; then
+        post error "The checkout changed during the run" || true
+        die "the checkout changed during the run; nothing reported as passed"
+    fi
+    post success "Local checks passed ($(uname -s) $(uname -m))"
+    echo ""
+    echo "✓ reported $context = success on ${sha:0:7}"
+fi
+echo ""
+echo "✓ verify passed"

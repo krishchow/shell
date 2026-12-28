@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# fresh-debian <source dir>
+#
+# The fresh-machine test: on a blank Debian, run the real install as a normal
+# user, then `make check`. It guards against "works on my machine because of
+# something only my machine has".
+#
+# Runs as root inside a throwaway container, started by scripts/verify (local
+# Docker) or by the hosted workflow. <source dir> is a clone of this repo
+# without the private secrets/ submodule, as a machine nobody has logged in on
+# would have it.
+
+set -euo pipefail
+
+src="${1:?usage: fresh-debian <source dir>}"
+if [[ ! -f /.dockerenv && -z "${GITHUB_ACTIONS:-}" ]]; then
+    echo "fresh-debian: this installs packages and adds a user; it only runs in a container" >&2
+    exit 1
+fi
+[[ "$(id -u)" == 0 ]] || { echo "fresh-debian: run as root (the container's default)" >&2; exit 1; }
+
+step() { printf '\n→ %s (%ss in)\n' "$*" "$SECONDS"; }
+
+# What the README asks for on a bare machine: git, to clone with. sudo, because
+# the install runs as a normal user.
+step "git and sudo"
+if ! command -v git >/dev/null || ! command -v sudo >/dev/null; then
+    apt-get update -q
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q git sudo
+fi
+
+# A normal user with passwordless sudo, not root: that is what a real machine
+# looks like. As root, sudo_for in bootstrap.sh runs commands directly, so the
+# sudo path would go untested and files meant for a home directory would land
+# in root's. The clone goes to ~/projects/shell, the Makefile's default DOTFILES.
+step "a user with passwordless sudo"
+id tester >/dev/null 2>&1 || useradd --create-home --shell /bin/bash tester
+echo 'tester ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/tester
+mkdir -p /home/tester/projects
+rm -rf /home/tester/projects/shell
+cp -a "$src" /home/tester/projects/shell
+chown -R tester:tester /home/tester/projects
+
+# make is not there yet: the Aptfile installs it. There is no terminal, so the
+# logins are listed as "not done". That does not fail the run; a failed
+# installer does.
+step "install (real)"
+sudo -u tester -H bash -c 'cd ~/projects/shell && bash scripts/bootstrap.sh install'
+
+step "make check"
+sudo -u tester -H bash -c 'cd ~/projects/shell && make check'
+
+printf '\n✓ fresh Debian passed (%ss)\n' "$SECONDS"
