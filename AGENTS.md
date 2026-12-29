@@ -4,7 +4,7 @@
 
 - **Makefile** is the entrypoint. `make install` = link + all installers. `make link` bootstraps the `.zshrc` source line only. `make brew` = Homebrew + Brewfile only. See `make help`.
 - **`DRY_RUN=1`** on any make target previews without changes.
-- **`.zshrc`** sources `.env` → `.path` → `.aliases` → `.history.zsh` → `.git-exclude.zsh` → `.agent-sync.zsh` in that order. `DOTFILES` is auto-detected from `$0`.
+- **`.zshrc`** sources `.env` → `.path` → `.aliases` → `.history.zsh` → `.nvmrc.zsh` → `.git-exclude.zsh` → `.agent-sync.zsh` in that order. `DOTFILES` is auto-detected from `$0`.
 - **Installers** live in `scripts/installers/`. Each is a bash snippet defining `check()` + `install()`, auto-discovered by `bootstrap.sh`. Prefix convention: `0X` for bootstrapping deps, `1X`+ for everything else. See `.agents/skills/add-installer/SKILL.md` for the full pattern.
 - **Brewfile** manages brew formulas, casks, and npm global packages. Prefer adding things here over a new installer unless brew doesn't cover it.
 
