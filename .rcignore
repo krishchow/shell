@@ -16,3 +16,7 @@
 # nvm's installer adds this to ~/.zshrc or ~/.bashrc on every machine. The repo
 # loads nvm without it (make check passes with the home rc files left out).
 export NVM_DIR=
+
+# Puts Docker on PATH for non-interactive ssh to localhost (~/.zshenv). The
+# repo's .zshrc is not read by those shells.
+${SSH_CONNECTION-} == '127.0.0.1 '*

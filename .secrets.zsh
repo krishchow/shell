@@ -12,3 +12,9 @@ if [[ -f "$DOTFILES/secrets/.env" ]]; then
         source "$DOTFILES/secrets/secrets.sh"
     fi
 fi
+
+# The App Store Connect private key is copied to each Mac by hand, never kept in
+# git. Its file name holds the key ID, which comes from secrets/.env.
+if [[ -n "${ASC_KEY_ID:-}" && -f "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8" ]]; then
+    export ASC_PRIVATE_KEY_PATH="$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+fi

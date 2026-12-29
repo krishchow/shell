@@ -52,5 +52,3 @@ export PATH="/usr/local/bin:$PATH"
 # Homebrew's node (a dependency of other formulas) is newer than projects pin.
 [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
 [ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"
-
-export ASC_PRIVATE_KEY_PATH="$HOME/.appstoreconnect/private_keys/AuthKey_PL9FD94X94.p8"
