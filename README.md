@@ -80,10 +80,6 @@ scripts and runs `make dry-run`.
   in; the Aptfile adds it to Linux (`avahi-daemon`, `libnss-mdns`).
 - **Anywhere on your tailnet:** `<hostname>`, through Tailscale's MagicDNS, after
   `sudo tailscale up`. mDNS does not cross a tailnet.
-- **On your own domain:** `<hostname>.<your domain>`, through public Cloudflare
-  records that `tailnet-dns` keeps in step with the tailnet. After
-  `make login`, try `tailnet-dns plan <domain>`, then `tailnet-dns install <domain>`
-  on one always-on machine.
 
 To accept ssh over the tailnet on a Mac or Linux machine, run `sudo tailscale up
 --ssh` when joining, or `sudo tailscale set --ssh` later. Access follows your
