@@ -18,3 +18,9 @@ fi
 if [[ -n "${ASC_KEY_ID:-}" && -f "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8" ]]; then
     export ASC_PRIVATE_KEY_PATH="$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
 fi
+
+# The localbrowser gateway makes its own token on each Mac, in its checkout's .env. Agents' MCP
+# settings name this variable instead of holding the token.
+if [[ -f "$HOME/projects/localbrowser-lab/.env" ]]; then
+    export LOCALBROWSER_TOKEN="$(sed -n 's/^CALLER_TOKEN=//p' "$HOME/projects/localbrowser-lab/.env")"
+fi
