@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# This hook runs after git worktree. Never change the command's result.
+[[ ${HOOK_STATUS:-1} == 0 ]] || exit 0
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd) || exit 0
+"$root/scripts/worktree-index" --hook "$@" || :

@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Local Git worktree inventory. No fetch, status, or worktree mutation."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+index = Path.home() / ".local/state/git-worktrees.jsonl"
+
+
+def snapshot(prefix):
+    output = subprocess.check_output(
+        ["git", *prefix, "worktree", "list", "--porcelain", "-z"],
+        stderr=subprocess.DEVNULL, timeout=10,
+    )
+    rows = []
+    for record in output.split(b"\0\0"):
+        if not record:
+            continue
+        fields = dict(os.fsdecode(line).partition(" ")[::2]
+                      for line in record.split(b"\0") if line)
+        path = fields["worktree"]
+        repo = rows[0]["repo"] if rows else path
+        rows.append(dict(repo=repo, path=path, primary=not rows,
+                         branch=fields.get("branch", "").removeprefix("refs/heads/") or None,
+                         head=fields.get("HEAD"), locked="locked" in fields,
+                         prunable="prunable" in fields, checked=int(time.time())))
+    if not rows:
+        raise ValueError("empty worktree list")
+    return rows
+
+
+def read():
+    if not index.exists():
+        return {}
+    result = {}
+    for line in index.read_text().splitlines():
+        row = json.loads(line)
+        result.setdefault(row["repo"], []).append(row)
+    return result
+
+
+def update(prefixes):
+    index.parent.mkdir(parents=True, exist_ok=True)
+    # Do slow sweeps outside the lock. A simultaneous hook wins over stale rows.
+    original = read()
+    changes = {}
+    failed = 0
+    for prefix in prefixes:
+        try:
+            rows = snapshot(prefix)
+            changes[rows[0]["repo"]] = rows
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+            failed += 1
+    if changes:
+        with index.with_suffix(".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            current = read()
+            for repo, rows in changes.items():
+                if current.get(repo) != original.get(repo):
+                    try:
+                        rows = snapshot(["-C", repo])
+                    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+                        failed += 1
+                        continue
+                current[repo] = rows
+            with tempfile.NamedTemporaryFile(mode="w", dir=index.parent, delete=False) as out:
+                for repo in sorted(current):
+                    for row in current[repo]:
+                        print(json.dumps(row, separators=(",", ":")), file=out)
+            os.replace(out.name, index)
+    if failed:
+        print(f"worktree-index: {failed} unreadable repositories, previous entries retained",
+              file=sys.stderr)
+    return bool(failed)
+
+
+def main():
+    os.umask(0o077)
+    if sys.argv[1:2] == ["--hook"]:
+        args = sys.argv[2:]
+        for i, arg in enumerate(args[:-1]):
+            if arg == "worktree" and args[i + 1] in {
+                "add", "remove", "move", "prune", "repair", "lock", "unlock"
+            }:
+                return update([args[:i]])
+        return 0
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--refresh", action="store_true", help="refresh known repositories")
+    parser.add_argument("repos", nargs="*", help="repositories to index (default current)")
+    options = parser.parse_args()
+    repos = set(options.repos)
+    if options.refresh:
+        repos.update(read())
+    return update([["-C", path] for path in sorted(repos)] if repos else [[]])
+
+
+if __name__ == "__main__":
+    sys.exit(main())
